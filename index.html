@@ -35,6 +35,12 @@ button.on { background:var(--brass); color:#1d1a16; border-color:var(--brass-hi)
 .seg button:first-child { border-radius:4px 0 0 4px; }
 .seg button:last-child { border-radius:0 4px 4px 0; border-left:0; }
 #status { font-family:var(--mono); font-size:11px; padding:3px 8px; border-radius:10px; border:1px solid var(--line); color:var(--ink-dim); white-space:nowrap; }
+#tempo { font-family:var(--mono); font-size:12px; font-variant-numeric:tabular-nums; padding:3px 9px; border-radius:10px; min-width:92px; text-align:right; }
+.popover { position:fixed; z-index:20; width:280px; padding:10px 12px; background:var(--panel-2); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+.popover h4 { margin:0 0 6px; font-size:12px; color:var(--brass-hi); letter-spacing:.04em; }
+.popover .field { grid-template-columns: 72px minmax(0,1fr); }
+.field .ro.dim { color:var(--ink-dim); font-family:inherit; }
+#timeline:focus-visible { outline:2px solid var(--brass); outline-offset:-2px; }
 #status.ok { color:var(--brass-hi); border-color:var(--brass); }
 #status.bad { color:var(--danger); border-color:var(--danger); }
 #rec.on { background:var(--danger); border-color:var(--danger); color:#fff; }
@@ -129,8 +135,10 @@ footer { grid-row:3; grid-column:1/4; display:grid; grid-template-columns: minma
       <option value="open">Open bench</option><option value="wood">Wooden case</option>
       <option value="steel">Steel cabinet</option><option value="glass">Glass dome</option>
     </select>
-    <button id="midiBtn" title="Map a MIDI CC to the brake macro">MIDI</button>
+    <button id="midiBtn" title="MIDI: send notes, map a controller to the brake" aria-haspopup="true" aria-expanded="false" aria-controls="midiPanel">MIDI</button>
+    <div id="midiPanel" class="popover" hidden role="dialog" aria-label="MIDI settings"></div>
     <div class="grow"></div>
+    <button id="tempo" title="Tempo of the main pulse">— BPM</button>
     <span id="status" title="Audio engine status">engine: off</span>
   </header>
 
@@ -154,7 +162,7 @@ footer { grid-row:3; grid-column:1/4; display:grid; grid-template-columns: minma
   <footer>
     <div id="tlWrap"><canvas id="timeline" aria-label="Event timeline"></canvas></div>
     <div id="macros">
-      <div id="knobBrake"></div><div id="knobDrive"></div><div id="knobWear"></div>
+      <div id="knobBrake"></div><div id="knobDrive"></div><div id="knobWear"></div><div id="knobEvolve"></div>
       <div id="meterBox"><canvas id="meter" aria-label="Master meter"></canvas></div>
       <div class="recBox">
         <button id="rec" title="Record the output (R)">Record</button>
@@ -366,7 +374,16 @@ function ENGINE_FACTORY() {
       this.grab = null; this.ev = []; this.logAll = false; this.log = [];
       this.D = Math.round(0.003 * sr);   // scheduling lookahead so timing jitter can go both ways
       this.fric = 1; this.silent = false; this.nanCount = 0; this.seed = 1;
+      this.mix = { mute: [], solo: [] }; this.soloOn = false;
     }
+    /* Mute/solo (D48): a mixer only. Silenced sources still detect and log events and draw
+       from their random streams, so the event log never depends on the mix. */
+    applyMix() {
+      const mute = new Set(this.mix.mute || []), solo = new Set(this.mix.solo || []);
+      this.soloOn = solo.size > 0 && this.sources.some(s => solo.has(s.key));
+      for (const s of this.sources) s.quiet = this.soloOn ? !solo.has(s.key) : mute.has(s.key);
+    }
+    quiet(si) { const s = si >= 0 ? this.sources[si] : null; return s ? s.quiet : this.soloOn; }
 
     /* Rebuild from a compiled machine, carrying state across by part id. */
     load(c, reset) {
@@ -481,6 +498,8 @@ function ENGINE_FACTORY() {
       for (const src of this.sources) if (this.isCounted(src)) { src.c = this.countOf(src); src.n = Math.floor(src.c); src.ld = 0; }
 
       this.hums = c.hums.map(h => new Hum(h, this.sr));
+      if (c.mix) this.mix = c.mix;
+      this.applyMix();
 
       if (oldGrab) {   // keep holding if the grabbed rotor survived the edit
         const ri = rIdx.get(oldGrab.part);
@@ -517,6 +536,7 @@ function ENGINE_FACTORY() {
         case 'nudge': this.nudge(m.part); break;
         case 'strike': this.strike(m.part, m.level || 0.8); break;
         case 'setOmega': this.setOmega(m.part, m.omega); break;
+        case 'mix': this.mix = m.mix || { mute: [], solo: [] }; this.applyMix(); break;
       }
     }
     findRotor(id) { return this.rotors.findIndex(r => r.id === id); }
@@ -550,7 +570,7 @@ function ENGINE_FACTORY() {
       while (sp.clickAcc >= step) {
         sp.clickAcc -= step;
         const t = this.sample + this.D;
-        if (sp.bank) sp.bank.push(t, 0.55, 0.2, 0, 0.8);
+        if (sp.bank && !this.soloOn) sp.bank.push(t, 0.55, 0.2, 0, 0.8);
         this.logEv(sp.src, t, 'wind', 0.55);
       }
       if (sp.w > sp.W) {   // over-wound: the spring slips with a loud release clunk
@@ -569,7 +589,7 @@ function ENGINE_FACTORY() {
     }
     clunk(g, s0, level) {
       const t = s0 + this.D;
-      if (g.clunkBank) g.clunkBank.push(t, level, 0.6, 0, 1.2);
+      if (g.clunkBank && !this.quiet(g.strainSrc)) g.clunkBank.push(t, level, 0.6, 0, 1.2);
       this.logEv(g.strainSrc, t, 'clunk', level);
     }
     logEv(s, t, k, l) {
@@ -586,7 +606,7 @@ function ENGINE_FACTORY() {
         const m = Math.min(this.S - this.pos, n - off);
         if (!this.silent) {
           for (let i = 0; i < this.banks.length; i++) this.banks[i].render(this.sample, m, L, R, off);
-          for (let i = 0; i < this.hums.length; i++) this.hums[i].render(m, L, R, off);
+          if (!this.soloOn) for (let i = 0; i < this.hums.length; i++) this.hums[i].render(m, L, R, off);
         }
         this.sample += m; this.pos += m; off += m;
         if (this.pos >= this.S) this.pos = 0;
@@ -724,12 +744,14 @@ function ENGINE_FACTORY() {
         let cont = 0;
         if (g.s > 0.5 && spd < 2) cont += g.s * g.s * 0.5;    // groan while nearly stalled
         cont += Math.min(1, lift / 400) * 0.12;               // cam lift creak
+        if (this.quiet(g.strainSrc)) cont = 0;
         sb.contT = cont; if (cont > 1e-6) sb.awake = true;
         if (g.s > 0.03) {                                     // stick-slip creaks
           const rate = clamp(spd * 40, 3, 80);
           if (g.rng() < rate * dt * g.s) {
             const t = s0 + g.rng() * this.S + this.D, l = g.s * (0.5 + 0.5 * g.rng());
-            sb.push(t, l, 0.8, g.rng() * 2 - 1, 1.5);
+            const tone = g.rng() * 2 - 1;
+            if (!this.quiet(g.strainSrc)) sb.push(t, l, 0.8, tone, 1.5);
             this.logEv(g.strainSrc, t, 'creak', l);
           }
         }
@@ -763,7 +785,8 @@ function ENGINE_FACTORY() {
       const wear = this.macros.wear, g = this.groups[this.axles[e.axle].group], rng = g.rng;
       const t = sTime + this.D + (0.02e-3 + 1.5e-3 * wear) * this.sr * (rng() * 2 - 1);
       const lv = level * (1 + (0.02 + 0.2 * wear) * (rng() * 2 - 1));
-      if (bank) bank.push(t, lv, 0.4, (0.1 + 0.4 * wear) * (rng() * 2 - 1), 0.6);
+      const tone = (0.1 + 0.4 * wear) * (rng() * 2 - 1);
+      if (bank && !this.quiet(e.src)) bank.push(t, lv, 0.4, tone, 0.6);
       this.logEv(e.src, t, kind, lv);
     }
 
@@ -812,11 +835,11 @@ function ENGINE_FACTORY() {
       const tone = Oj * (0.6 * fo + 0.4 * r3);
       const amp = level * Math.pow(25 / Math.max(R, 25), 0.45) * (src.gain || 1);
       const tilt = 1.2 * (1 - src.bright * Math.min(1, v));
-      if (src.bank) src.bank.push(t, amp, tilt, tone, 0.6 * jb);
+      if (src.bank && !src.quiet) src.bank.push(t, amp, tilt, tone, 0.6 * jb);
       this.logEv(src.idx, t, src.kind, amp);
       if (src.kind === 'mesh' && wear > 0 && rng() < wear * 0.5) {   // backlash rattle
         const t2 = t + (0.002 + 0.006 * rng()) * this.sr, a2 = amp * Math.pow(10, -(8 + 12 * rng()) / 20);
-        if (src.bank) src.bank.push(t2, a2, tilt, -tone, 0.6 * jb);
+        if (src.bank && !src.quiet) src.bank.push(t2, a2, tilt, -tone, 0.6 * jb);
         this.logEv(src.idx, t2, 'rattle', a2);
       }
     }
@@ -899,7 +922,7 @@ function WORKLET_MAIN(lib) {
       const o = outputs[0]; if (!o || !o[0]) return true;
       const L = o[0], R = o[1] || o[0];
       this.e.process(L, R, L.length);
-      if (++this.q >= 4) { this.q = 0; const s = this.e.snapshot(); if (s) this.port.postMessage(s); }
+      if (++this.q >= 4) { this.q = 0; const s = this.e.snapshot(); if (s) { s.ctxOff = currentTime + L.length / sampleRate - s.t; this.port.postMessage(s); } }
       return true;
     }
   }
@@ -1005,7 +1028,8 @@ for (const t in PART_DEFAULTS) PART_KEYS[t] = ['id', 'type', 'x', 'y'].concat(Ob
 
 function newModel() {
   return { format: 'mechanism-synth', version: 1, seed: 1234, friction: 1,
-    macros: { brake: 0, drive: 1, wear: 0 }, master: { vol: 0.8, housing: 'open' }, parts: [] };
+    macros: { brake: 0, drive: 1, wear: 0 }, master: { vol: 0.8, housing: 'open' },
+    pulse: 'auto', mute: [], solo: [], evolve: 0, parts: [] };
 }
 function cloneModel(m) { return JSON.parse(JSON.stringify(m)); }
 function idNum(id) { return parseInt(String(id).replace(/\D/g, ''), 10) || 0; }
@@ -1249,6 +1273,7 @@ function compile(model, extra) {
     grabHz: CFG.GRAB_HZ, flickAssist: CFG.FLICK_ASSIST, eta: CFG.ETA,
     axles: engAxles, groups: engGroups, rotors, sources, banks, escs, cams, springs, hums,
     init: extra.init || null, hints: extra.hints || [], macros: extra.macros || null,
+    mix: { mute: (model.mute || []).slice(), solo: (model.solo || []).slice() },
   };
   const partAxle = new Map(); axles.forEach((a, i) => a.parts.forEach(p => partAxle.set(p.id, i)));
   return { ok: true, eng, geo: { axles, meshes, groups, k, gid, res, rIndex, meta, targets, partAxle, engAxles } };
@@ -1378,7 +1403,8 @@ function tidyNum(v) { return typeof v === 'number' && isFinite(v) ? +v.toPrecisi
 function serializeMachine(model, state) {
   const out = { format: 'mechanism-synth', version: 1, seed: model.seed, friction: tidyNum(model.friction),
     macros: { brake: tidyNum(model.macros.brake), drive: tidyNum(model.macros.drive), wear: tidyNum(model.macros.wear) },
-    master: { vol: tidyNum(model.master.vol), housing: model.master.housing }, parts: [] };
+    master: { vol: tidyNum(model.master.vol), housing: model.master.housing },
+    pulse: model.pulse || 'auto', mute: (model.mute || []).slice(), solo: (model.solo || []).slice(), evolve: tidyNum(model.evolve || 0), parts: [] };
   for (const p of model.parts) {
     const q = {};
     for (const key of PART_KEYS[p.type]) {
@@ -1424,6 +1450,11 @@ function parseMachine(text) {
     m.parts.push(q);
   }
   if (!HOUSINGS.includes(m.master.housing)) m.master.housing = 'open';
+  const isKey = k => typeof k === 'string' && /^[a-z]+:[A-Za-z0-9_:-]{1,80}$/.test(k);
+  m.pulse = isKey(o.pulse) ? o.pulse : 'auto';
+  m.mute = Array.isArray(o.mute) ? o.mute.filter(isKey).slice(0, 200) : [];
+  m.solo = Array.isArray(o.solo) ? o.solo.filter(isKey).slice(0, 200) : [];
+  m.evolve = clamp(+o.evolve || 0, 0, 30);
   m.friction = clamp(+m.friction || 0, 0, 5); m.seed = clamp(Math.round(+m.seed) || 1, 1, 99999);
   m.master.vol = clamp(+m.master.vol || 0, 0, 1.5);
   for (const k of ['brake', 'drive', 'wear']) m.macros[k] = clamp(+m.macros[k] || 0, 0, k === 'drive' ? 2 : 1);
@@ -1527,7 +1558,8 @@ const app = {
   snapT: 0, snapWall: 0, audio: null, local: null, status: 'off', starting: false, running: true,
   drag: null, hover: null, wobble: null, flash: new Map(), tl: [], tlScroll: 0,
   recording: false, recL: [], recR: [], recFrames: 0, recStartWall: 0, lastWav: null,
-  meter: { pl: 0, pr: 0, rl: 0, rr: 0, clipAt: -1e9 }, midi: { access: null, learn: false, cc: null },
+  meter: { pl: 0, pr: 0, rl: 0, rr: 0, clipAt: -1e9 }, midi: { access: null, learn: false, cc: -1, out: null, delay: 40, offs: [], panelOpen: false },
+  tlCursor: 0, tlLayout: null, tempo: { key: null, bpm: null }, evo: null, evoFlash: null,
   pendingState: new Map(), stateReq: 0, initState: null, toastTimer: 0, autosaveDirty: false,
 };
 const reducedMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1586,7 +1618,7 @@ async function startAudio() {
     // hand the silent engine's state over so the machine does not jump
     const carried = app.local ? app.local.captureState() : null;
     app.audio = { ctx, eng, master, dry, wet, conv };
-    app.local = null;
+    app.local = null; app.tl = []; app.midi.offs = []; app.midi.audioOff = undefined;   // the worklet runs on its own clock
     setHousing(app.model.master.housing);
     master.port.postMessage({ type: 'vol', v: app.model.master.vol });
     await ctx.resume();
@@ -1625,6 +1657,8 @@ function onSnap(s) {
     if (!f || f.t < now) app.flash.set(src.key, { t: now + delay, l: ev.l });
     app.tl.push({ t: ev.t, key: src.key, l: ev.l, k: ev.k });
   }
+  noteSnapClock(s);
+  if (app.midi.out && s.ev.length) sendMidiNotes(s.ev, comp);
   const cut = s.t - 4.5; let i = 0; while (i < app.tl.length && app.tl[i].t < cut) i++;
   if (i > 0) app.tl.splice(0, i);
   if (app.tl.length > 6000) app.tl.splice(0, app.tl.length - 6000);
@@ -1837,6 +1871,7 @@ function drawBench() {
     ctx.strokeStyle = '#e0b25a'; ctx.lineWidth = 1.5 / v.z; ctx.setLineDash([5 / v.z, 4 / v.z]);
     ctx.beginPath(); ctx.arc(sp.x, sp.y, selRadius(sp) + 6, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
   }
+  drawEvolveFlash(ctx);
   drawGhost(ctx);
 }
 function selRadius(p) {
@@ -2073,7 +2108,7 @@ function drawPartGhost(ctx, q, color) {
 /* ---------- commits and undo ---------- */
 function pushUndo(coalesceKey) {
   const now = performance.now();
-  if (coalesceKey && coalesceKey === app.lastEditKey && now - app.lastEditAt < 900) { app.lastEditAt = now; return; }
+  if (coalesceKey && coalesceKey === app.lastEditKey && (now - app.lastEditAt < 900 || coalesceKey === 'evolve')) { app.lastEditAt = now; return; }
   app.lastEditKey = coalesceKey || null; app.lastEditAt = now;
   app.undo.push(JSON.stringify(app.model)); if (app.undo.length > 100) app.undo.shift();
   app.redo.length = 0; updateButtons();
@@ -2386,6 +2421,7 @@ function renderInspector() {
     const rd = roField(host, 'Speed', '');
     liveReadouts.push(() => { const w = app.live.om.get(p.id) || 0; rd.textContent = (w / TAU).toFixed(3) + ' r/s' + (p.type === 'gear' ? '  ·  ' + Math.abs(w / TAU * p.teeth).toFixed(1) + ' teeth/s' : ''); });
   }
+  for (const key of partPulseKeys(p)) tempoField(host, key, app.tempo.key === key ? 'Pulse BPM' : 'Tempo BPM');
   host.appendChild(el('hr', { class: 'section-sep' }));
   numField(host, 'Volume dB', p.vol, -60, 6, 1, v => editParam(p.id, 'vol', v));
   selField(host, 'Pan', p.pan === 'auto' ? 'auto' : 'manual', [['auto', 'Auto (by position)'], ['manual', 'Manual']], v => editParam(p.id, 'pan', v === 'auto' ? 'auto' : panAuto(p.x)));
@@ -2405,6 +2441,10 @@ function renderMachineInspector(host) {
   numField(host, 'Master vol', app.model.master.vol, 0, 1.5, 0.01, v => { app.model.master.vol = v; if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v }); app.dirty = true; app.autosaveDirty = true; return true; });
   const comp = app.comp;
   if (comp) {
+    const opts = [['auto', 'Auto']].concat(comp.eng.sources.map((x, i) => [x.key, comp.geo.meta[i].label]).filter(([k]) => /^(pin|cam|esc|rat|mesh):/.test(k)));
+    selField(host, 'Pulse', app.model.pulse || 'auto', opts, v => { app.model.pulse = v; app.dirty = true; app.autosaveDirty = true; updateTempoChip(); renderInspector(); return true; });
+    const pk = currentPulse();
+    if (pk) tempoField(host, pk, 'Tempo BPM');
     roField(host, 'Trains', String(comp.geo.groups.length));
     roField(host, 'Meshes', String(comp.geo.meshes.length));
     roField(host, 'Sources', String(comp.eng.sources.length));
@@ -2431,13 +2471,25 @@ function drawTimeline() {
   }
   ctx.font = '11px system-ui, sans-serif';
   const rowIdx = new Map(vis.map((m, i) => [m.key, i]));
+  const mx = LW - 36, sx = LW - 19, focused = document.activeElement === tlc;
+  app.tlLayout = { first, rh, mx, sx, keys: vis.map(m => m.key) };
+  const quiet = new Map(vis.map(m => [m.key, mixQuiet(app.model, m.key)]));
   vis.forEach((m, i) => {
-    const y = 4 + i * rh;
+    const y = 4 + i * rh, q = quiet.get(m.key);
     ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.015)' : 'rgba(255,255,255,0.03)'; ctx.fillRect(0, y, W, rh);
-    ctx.fillStyle = '#a39886'; ctx.fillText(m.label.slice(0, 20), 8, y + rh * 0.7);
+    ctx.fillStyle = q ? 'rgba(163,152,134,0.45)' : '#a39886'; ctx.fillText(m.label.slice(0, 15), 8, y + rh * 0.7);
+    // mute / solo toggles (D48)
+    const bh = Math.min(13, rh - 3), by = y + (rh - bh) / 2;
+    const muted = app.model.mute.includes(m.key), soloed = app.model.solo.includes(m.key);
+    for (const [bx, on, letter, col] of [[mx, muted, 'M', '#d9573f'], [sx, soloed, 'S', '#b8862f']]) {
+      ctx.fillStyle = on ? col : 'rgba(255,255,255,0.05)'; ctx.fillRect(bx, by, 15, bh);
+      ctx.strokeStyle = on ? col : 'rgba(163,152,134,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, 14, bh - 1);
+      ctx.fillStyle = on ? '#1d1a16' : '#a39886'; ctx.font = '600 9px system-ui, sans-serif'; ctx.fillText(letter, bx + 4, by + bh - 3.5); ctx.font = '11px system-ui, sans-serif';
+    }
+    if (focused && first + i === app.tlCursor) { ctx.strokeStyle = '#e0b25a'; ctx.lineWidth = 1.5; ctx.strokeRect(1.5, y + 0.5, W - 11, rh - 1); }
     const rate = app.live.rate.get(m.key) || 0;
     if (rate > 25) {
-      ctx.fillStyle = 'rgba(224,178,90,0.18)'; ctx.fillRect(LW, y + 2, W - LW - 8, rh - 4);
+      ctx.fillStyle = q ? 'rgba(224,178,90,0.06)' : 'rgba(224,178,90,0.18)'; ctx.fillRect(LW, y + 2, W - LW - 8, rh - 4);
       ctx.fillStyle = '#e0b25a'; ctx.font = '10px ui-monospace, Menlo, Consolas, monospace'; ctx.fillText(rate.toFixed(0) + ' Hz', W - 60, y + rh * 0.7); ctx.font = '11px system-ui, sans-serif';
     }
   });
@@ -2446,13 +2498,317 @@ function drawTimeline() {
     const rate = app.live.rate.get(e.key) || 0; if (rate > 25 && e.k !== 'tick' && e.k !== 'tock') continue;
     const x = X(e.t); if (x < LW || x > W) continue;
     const y = 4 + i * rh, hh = (rh - 4) * clamp(0.25 + e.l * 0.6, 0.15, 1);
+    ctx.globalAlpha = quiet.get(e.key) ? 0.3 : 1;
     ctx.fillStyle = e.k === 'creak' || e.k === 'clunk' ? '#d9573f' : e.k === 'rattle' ? '#9aa3ab' : e.k === 'tock' ? '#c9a45c' : '#e0b25a';
     ctx.fillRect(x - 1, y + rh - 2 - hh, 2, hh);
   }
+  ctx.globalAlpha = 1;
   if (rows.length > maxRows) { ctx.fillStyle = '#a39886'; ctx.fillText((first + 1) + '–' + (first + vis.length) + ' of ' + rows.length + ' (scroll)', 8, H - 3); }
   ctx.fillStyle = 'rgba(224,178,90,0.6)'; ctx.fillRect(W - 8, 0, 1, H - 14);
 }
 tlc.addEventListener('wheel', e => { e.preventDefault(); app.tlScroll = Math.max(0, app.tlScroll + Math.sign(e.deltaY)); }, { passive: false });
+
+/* =====================================================================
+   UI: tempo, mute/solo, MIDI out, Evolve  (SPEC section 11)
+   ===================================================================== */
+const PULSE_EVENT_KINDS = new Set(['pin', 'cam', 'ratchet', 'mesh', 'tick', 'tock']);
+/* D45: which source is the main pulse. rates: Map key -> events/s. */
+function choosePulse(comp, model, rates) {
+  const srcs = comp.eng.sources;
+  if (model.pulse && model.pulse !== 'auto' && srcs.some(s => s.key === model.pulse)) return model.pulse;
+  const esc = srcs.find(s => s.kind === 'esc'); if (esc) return esc.key;
+  const tiers = [[['pin', 'cam'], r => r >= 0.5 && r <= 12], [['ratchet', 'mesh'], r => r > 0 && r <= 25]];
+  for (const [kinds, ok] of tiers) {
+    let best = null, bestR = 0;
+    for (const s of srcs) { const r = rates.get(s.key) || 0; if (kinds.includes(s.kind) && ok(r) && r > bestR) { best = s.key; bestR = r; } }
+    if (best) return best;
+  }
+  const any = srcs.find(s => s.kind === 'pin' || s.kind === 'cam') || srcs.find(s => s.kind === 'ratchet' || s.kind === 'mesh');
+  return any ? any.key : null;
+}
+/* D46: BPM = 60 / median of the last 4 inter-onset intervals of the pulse (reacts within about 2 s). */
+function measureTempo(key, tl, now, rate) {
+  if (!key || rate > 25) return null;
+  const on = [];
+  for (const e of tl) if (e.key === key && PULSE_EVENT_KINDS.has(e.k)) on.push(e.t);
+  if (on.length < 3) return null;
+  on.sort((a, b) => a - b);
+  const ioi = [];
+  for (let i = Math.max(1, on.length - 4); i < on.length; i++) ioi.push(on[i] - on[i - 1]);
+  ioi.sort((a, b) => a - b);
+  const med = ioi.length % 2 ? ioi[ioi.length >> 1] : 0.5 * (ioi[ioi.length / 2 - 1] + ioi[ioi.length / 2]);
+  if (!(med > 1e-4) || now - on[on.length - 1] > Math.max(2, 2.5 * med)) return null;
+  return 60 / med;
+}
+function sourceLabel(comp, key) { const i = comp.eng.sources.findIndex(s => s.key === key); return i < 0 ? key : comp.geo.meta[i].label; }
+
+/* D47: how a source's tempo can be set. Returns { kind, reason, bpm, apply(model, bpm) -> { bpm, clamped } }. */
+function tempoPlan(model, comp, key) {
+  const eng = comp.eng, geo = comp.geo, si = eng.sources.findIndex(s => s.key === key);
+  if (si < 0) return { kind: 'none', reason: 'No pulse on this machine' };
+  const src = eng.sources[si], partOf = id => model.parts.find(p => p.id === id);
+  const drive = model.macros.drive;
+  if (src.kind === 'esc') {
+    const id = key.slice(4), p = partOf(id);
+    return { kind: 'esc', bpm: p.beat * 60, apply(m, bpm) { const q = m.parts.find(x => x.id === id), b = clamp(bpm / 60, 0.5, 8); q.beat = Math.round(b * 1000) / 1000; return { bpm: q.beat * 60, clamped: Math.abs(b - bpm / 60) > 1e-9 }; } };
+  }
+  if (src.rotor < 0) return { kind: 'none', reason: 'This row has no tempo' };
+  const rid = eng.rotors[src.rotor].id, ai = geo.partAxle.get(rid), gi = geo.gid[ai], kS = Math.abs(geo.k[ai]), mult = src.mult || 1;
+  const axs = geo.groups[gi].map(i => [i, geo.axles[i]]);
+  const escAx = axs.find(([, a]) => a.rotors.some(r => r.type === 'escape'));
+  if (escAx) {   // a clock train: the escapement sets the pace (one tooth per beat)
+    const [ei, ea] = escAx, e = ea.rotors.find(r => r.type === 'escape'), id = e.id;
+    const per = kS / Math.abs(geo.k[ei]) * mult / e.teeth;      // pulse events per beat
+    return { kind: 'esc', bpm: e.beat * per * 60, apply(m, bpm) { const q = m.parts.find(x => x.id === id), b = clamp(bpm / 60 / per, 0.5, 8); const clamped = Math.abs(b - bpm / 60 / per) > 1e-9; q.beat = Math.round(b * 1000) / 1000; return { bpm: q.beat * per * 60, clamped }; } };
+  }
+  const motors = axs.filter(([, a]) => a.drive && a.drive.type === 'motor');
+  const speed = motors.filter(([, a]) => a.drive.mode === 'speed');
+  if (!speed.length) {
+    if (axs.some(([, a]) => a.drive && a.drive.type === 'spring')) return { kind: 'none', reason: 'Set by the spring and the load' };
+    if (motors.length) return { kind: 'none', reason: 'Torque or free motor: set by the load' };
+    return { kind: 'none', reason: 'No drive on this train' };
+  }
+  if (!(drive > 0)) return { kind: 'none', reason: 'Drive is at 0' };
+  // events/s = |k_src / k_motor| * rpm/60 * mult * drive
+  const per = ([i]) => kS / Math.abs(geo.k[i]) * mult * drive / 60;
+  const [i0, a0] = speed[0];
+  return { kind: 'motor', bpm: a0.drive.rpm * per([i0]) * 60, apply(m, bpm) {
+    let clamped = false, reached = bpm;
+    for (const ax of speed) {
+      const want = bpm / 60 / per(ax), rpm = clamp(want, 0, 600);
+      if (Math.abs(rpm - want) > 1e-9) clamped = true;
+      const q = m.parts.find(x => x.id === ax[1].drive.id); q.rpm = Math.round(rpm * 1000) / 1000;
+      if (ax === speed[0]) reached = q.rpm * per(ax) * 60;
+    }
+    return { bpm: reached, clamped };
+  } };
+}
+function setTempo(key, bpm) {
+  if (!(bpm > 0)) return false;
+  const plan = tempoPlan(app.model, app.comp, key); if (plan.kind === 'none') { toast(plan.reason, true); return false; }
+  const m = cloneModel(app.model), r = plan.apply(m, bpm);
+  app.inspectorEdit = !r.clamped; commit(m, [], null);
+  if (r.clamped) { toast('Out of range: the closest reachable tempo is ' + r.bpm.toFixed(1) + ' BPM', true); renderInspector(); return false; }
+  toast('Tempo ' + r.bpm.toFixed(1) + ' BPM'); return true;
+}
+function partPulseKeys(p) {
+  const k = [];
+  if (p.type === 'gear' && p.pins > 0) k.push('pin:' + p.id);
+  if (p.type === 'cam') k.push('cam:' + p.id);
+  if (p.type === 'escape') k.push('esc:' + p.id);
+  if (p.type === 'ratchet') k.push('rat:' + p.id);
+  return k.filter(x => app.comp && app.comp.eng.sources.some(s => s.key === x));
+}
+function tempoField(host, key, label) {
+  const plan = tempoPlan(app.model, app.comp, key);
+  if (plan.kind === 'none') { roField(host, label, plan.reason, 'dim'); return; }
+  numField(host, label, Math.round(plan.bpm * 10) / 10, 1, 3000, 0.1, v => setTempo(key, v));
+}
+function currentPulse() { return app.comp ? choosePulse(app.comp, app.model, app.live.rate) : null; }
+function updateTempoChip() {
+  const key = currentPulse(), chip = $('tempo');
+  const bpm = key ? measureTempo(key, app.tl, engineTime(), app.live.rate.get(key) || 0) : null;
+  chip.textContent = bpm ? bpm.toFixed(1) + ' BPM' : '— BPM';
+  chip.title = 'Tempo of the main pulse' + (key ? ': ' + sourceLabel(app.comp, key) : '') + '. Click to choose the pulse or set the tempo.';
+  app.tempo = { key, bpm };
+}
+
+/* D48: mute/solo. The engine applies it; the main thread mirrors it for drawing and MIDI. */
+function mixQuiet(model, key) {
+  const solo = model.solo || [], mute = model.mute || [];
+  const soloOn = solo.length && app.comp && app.comp.eng.sources.some(s => solo.includes(s.key));
+  return soloOn ? !solo.includes(key) : mute.includes(key);
+}
+function sendMix() { engineSend({ type: 'mix', mix: { mute: (app.model.mute || []).slice(), solo: (app.model.solo || []).slice() } }); }
+function toggleMix(key, which) {
+  const list = app.model[which] || (app.model[which] = []), i = list.indexOf(key);
+  if (i >= 0) list.splice(i, 1); else list.push(key);
+  sendMix(); app.dirty = true; app.autosaveDirty = true; announceRow();
+}
+function clearMix() { app.model.mute = []; app.model.solo = []; sendMix(); app.dirty = true; app.autosaveDirty = true; announceRow(); }
+function announceRow() {
+  const rows = app.comp ? app.comp.geo.meta : [], m = rows[app.tlCursor];
+  const st = m ? (app.model.solo.includes(m.key) ? ', soloed' : '') + (app.model.mute.includes(m.key) ? ', muted' : '') : '';
+  tlc.setAttribute('aria-label', 'Timeline. Up and Down choose a row, M mutes, S solos, 0 clears. ' + (m ? 'Row ' + (app.tlCursor + 1) + ': ' + m.label + st : 'No rows'));
+}
+tlc.tabIndex = 0;
+tlc.addEventListener('pointerdown', e => {
+  const L = app.tlLayout; if (!L) return;
+  const r = tlc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const i = Math.floor((y - 4) / L.rh); if (i < 0 || i >= L.keys.length) return;
+  app.tlCursor = L.first + i;
+  if (x >= L.mx && x < L.mx + 15) toggleMix(L.keys[i], 'mute');
+  else if (x >= L.sx && x < L.sx + 15) toggleMix(L.keys[i], 'solo');
+  else announceRow();
+});
+tlc.addEventListener('keydown', e => {
+  const rows = app.comp ? app.comp.geo.meta : []; if (!rows.length) return;
+  let used = true;
+  if (e.key === 'ArrowDown') app.tlCursor = Math.min(rows.length - 1, app.tlCursor + 1);
+  else if (e.key === 'ArrowUp') app.tlCursor = Math.max(0, app.tlCursor - 1);
+  else if (e.key === 'm' || e.key === 'M') toggleMix(rows[app.tlCursor].key, 'mute');
+  else if (e.key === 's' || e.key === 'S') toggleMix(rows[app.tlCursor].key, 'solo');
+  else if (e.key === '0') clearMix();
+  else used = false;
+  if (!used) return;
+  e.preventDefault(); e.stopPropagation();
+  if (app.tlCursor < app.tlScroll) app.tlScroll = app.tlCursor;
+  if (app.tlCursor >= app.tlScroll + 12) app.tlScroll = app.tlCursor - 11;
+  announceRow();
+});
+tlc.addEventListener('focus', () => { app.tlCursor = clamp(app.tlCursor, 0, Math.max(0, (app.comp ? app.comp.geo.meta.length : 1) - 1)); announceRow(); });
+
+/* D49: MIDI out. */
+const GM_DRUM = { tick: 76, tock: 77, ratchet: 69, mesh: 42, pin: 75, cam: 36 };
+function midiNote(f) { return clamp(Math.round(69 + 12 * Math.log2(f / 440)), 0, 127); }
+/* Notes for engine events: [{ t (engine s), ch (0-15), note, vel }]. Pure, so it is testable offline. */
+function midiNotesFor(events, comp, model, rates) {
+  const out = [], eng = comp.eng, geo = comp.geo;
+  for (const ev of events) {
+    const src = eng.sources[ev.s]; if (!src) continue;
+    const k = ev.k; if (!PULSE_EVENT_KINDS.has(k)) continue;
+    if ((rates.get(src.key) || 0) > 25 || mixQuiet(model, src.key)) continue;
+    const meta = geo.meta[ev.s], tgt = meta.target && model.parts.find(p => p.id === meta.target);
+    const vel = Math.round(clamp(Math.sqrt(Math.max(0, ev.l)), 0.05, 1) * 127);
+    if (tgt && (k === 'pin' || k === 'cam')) out.push({ t: ev.t, ch: 0, note: midiNote(tgt.pitch), vel });
+    else out.push({ t: ev.t, ch: 9, note: GM_DRUM[k], vel });
+  }
+  return out;
+}
+/* engine seconds -> performance.now() ms. With the worklet, through the audio clock (exact);
+   otherwise by the least-delayed snapshot of the last 2 s. */
+function noteSnapClock(s) {
+  const M = app.midi, now = performance.now();
+  if (s.ctxOff !== undefined) {
+    M.ctxOff = s.ctxOff;
+    // audio clock -> performance clock. getOutputTimestamp jitters by a fraction of a render
+    // quantum, so follow it slowly and jump only on a real discontinuity (> 5 ms).
+    const A = app.audio, ts = A && A.ctx.getOutputTimestamp ? A.ctx.getOutputTimestamp() : null;
+    if (ts && ts.performanceTime) {
+      const cand = ts.performanceTime - ts.contextTime * 1000;
+      if (M.audioOff === undefined || Math.abs(cand - M.audioOff) > 5) { M.audioOff = cand; M.audioN = 1; }
+      else { M.audioN++; M.audioOff += (cand - M.audioOff) / Math.min(M.audioN, 500); }   // running mean, then a slow follower
+    }
+  }
+  M.offs.push([now, now - s.t * 1000]); while (M.offs.length && M.offs[0][0] < now - 2000) M.offs.shift();
+}
+function engineToPerf(t) {
+  const M = app.midi, A = app.audio;
+  if (A && M.ctxOff !== undefined && M.audioOff !== undefined) return (t + M.ctxOff) * 1000 + M.audioOff;
+  let off = Infinity; for (const o of M.offs) off = Math.min(off, o[1]);
+  return t * 1000 + (isFinite(off) ? off : performance.now() - t * 1000);
+}
+function sendMidiNotes(events, comp) {
+  const M = app.midi; if (!M.out || !events.length) return;
+  for (const n of midiNotesFor(events, comp, app.model, app.live.rate)) {
+    const ts = engineToPerf(n.t) + M.delay;
+    try { M.out.send([0x90 | n.ch, n.note, n.vel], ts); M.out.send([0x80 | n.ch, n.note, 0], ts + 60); } catch (err) { /* port went away */ }
+  }
+}
+function midiPanic() {
+  const o = app.midi.out; if (!o) return;
+  try { for (let ch = 0; ch < 16; ch++) { o.send([0xb0 | ch, 123, 0]); o.send([0xb0 | ch, 120, 0]); } } catch (err) { /* ignore */ }
+}
+async function midiAccess() {
+  const M = app.midi;
+  if (M.access) return M.access;
+  if (!navigator.requestMIDIAccess) { toast('Web MIDI is not available in this browser', true); return null; }
+  try {
+    M.access = await navigator.requestMIDIAccess();
+    const bind = () => { for (const inp of M.access.inputs.values()) inp.onmidimessage = onMidi; if (M.panelOpen) buildMidiPanel(); };
+    bind(); M.access.onstatechange = bind;
+    return M.access;
+  } catch (err) { toast('MIDI access was refused', true); return null; }
+}
+async function toggleMidiPanel() {
+  const P = $('midiPanel'), M = app.midi;
+  M.panelOpen = P.hidden; P.hidden = !M.panelOpen; $('midiBtn').setAttribute('aria-expanded', M.panelOpen);
+  if (!M.panelOpen) return;
+  const br = $('midiBtn').getBoundingClientRect(); P.style.left = br.left + 'px'; P.style.top = (br.bottom + 4) + 'px';
+  buildMidiPanel(); await midiAccess(); buildMidiPanel();
+  const first = P.querySelector('select, button'); if (first) first.focus();
+}
+function buildMidiPanel() {
+  const P = $('midiPanel'), M = app.midi; P.textContent = '';
+  P.appendChild(el('h4', null, 'MIDI'));
+  const outs = M.access ? [...M.access.outputs.values()] : [];
+  const row1 = fieldRow('Output', 'midiOut'), sel = el('select', { id: 'midiOut' });
+  sel.appendChild(el('option', { value: '' }, outs.length || !M.access ? 'None' : 'None (no ports found)'));
+  for (const o of outs) { const op = el('option', { value: o.id }, o.name || o.id); if (M.out && M.out.id === o.id) op.selected = true; sel.appendChild(op); }
+  sel.addEventListener('change', () => { midiPanic(); M.out = outs.find(o => o.id === sel.value) || null; toast(M.out ? 'MIDI notes to ' + (M.out.name || 'output') : 'MIDI out off'); });
+  row1.appendChild(sel); P.appendChild(row1);
+  const row2 = fieldRow('Delay ms', 'midiDelay'), d = el('input', { type: 'number', id: 'midiDelay', min: 0, max: 200, step: 1 }); d.value = M.delay;
+  d.addEventListener('change', () => { M.delay = clamp(Math.round(+d.value) || 0, 0, 200); d.value = M.delay; });
+  row2.appendChild(d); P.appendChild(row2);
+  const acts = el('div', { class: 'ins-actions' });
+  const learn = el('button', null, M.cc >= 0 ? 'Brake: CC ' + M.cc + ' (learn again)' : 'Learn brake CC');
+  learn.addEventListener('click', async () => { if (!(await midiAccess())) return; M.learn = true; learn.textContent = 'Move a control...'; toast('MIDI learn: move a knob or fader on your controller'); });
+  const panic = el('button', null, 'All notes off'); panic.addEventListener('click', midiPanic);
+  acts.appendChild(learn); acts.appendChild(panic); P.appendChild(acts);
+  P.appendChild(el('p', { class: 'hint' }, 'Strikes on bells send their pitch on channel 1; ticks, ratchets and meshes send drum notes on channel 10. Muted rows and whining gears send nothing.'));
+}
+
+/* D50: Evolve. One step changes one setting of one part; parts never move. */
+const EVOLVE_INTERVALS = [9 / 8, 6 / 5, 5 / 4, 4 / 3, 3 / 2];
+const pick = (rng, a) => a[Math.floor(rng() * a.length)];
+const EVOLVERS = {
+  res: [
+    (p, rng) => { const r = pick(rng, EVOLVE_INTERVALS); let f = rng() < 0.5 ? p.pitch * r : p.pitch / r; if (f > 4000 || f < 80) f = f > 4000 ? p.pitch / r : p.pitch * r; f = Math.round(f * 100) / 100; const o = p.pitch; p.pitch = f; return p.shape + ' ' + p.id + ' ' + o + ' → ' + f + ' Hz'; },
+    (p, rng) => { const v = pick(rng, [0.5, 0.75, 1, 1.5, 2].filter(x => x !== p.decay)); p.decay = v; return p.shape + ' ' + p.id + ' decay ×' + v; },
+    (p, rng) => { const v = pick(rng, MAT_NAMES.filter(x => x !== p.material)); p.material = v; return p.shape + ' ' + p.id + ' now ' + v; },
+  ],
+  gear: [
+    (p, rng) => { const v = p.pins > 0 ? clamp(p.pins + (rng() < 0.5 ? -1 : 1), 0, 4) : 1; if (v === p.pins) return null; p.pins = v; return 'gear ' + p.id + ' ' + v + (v === 1 ? ' pin' : ' pins'); },
+    (p, rng) => { const v = pick(rng, MAT_NAMES.filter(x => x !== p.material)); p.material = v; return 'gear ' + p.id + ' now ' + v; },
+  ],
+  motor: [
+    (p, rng, b) => { if (p.mode !== 'speed' || !b || !(b.rpm > 0)) return null; const v = clamp(p.rpm * pick(rng, [4 / 3, 3 / 2, 3 / 4, 2 / 3]), b.rpm * 0.5, Math.min(600, b.rpm * 2)); const r = Math.round(v * 100) / 100; if (r === p.rpm) return null; const o = p.rpm; p.rpm = r; return 'motor ' + p.id + ' ' + o + ' → ' + r + ' rpm'; },
+  ],
+  escape: [
+    (p, rng, b) => { if (!b) return null; const v = clamp(p.beat * (rng() < 0.5 ? 0.9 : 1.1), Math.max(0.5, b.beat * 0.5), Math.min(8, b.beat * 2)); const r = Math.round(v * 1000) / 1000; if (r === p.beat) return null; const o = p.beat; p.beat = r; return 'escapement ' + p.id + ' ' + o + ' → ' + r + ' beats/s'; },
+  ],
+  cam: [
+    (p, rng) => { const v = clamp(p.lobes + (rng() < 0.5 ? -1 : 1), 1, 8); if (v === p.lobes) return null; p.lobes = v; return 'cam ' + p.id + ' ' + v + (v === 1 ? ' lobe' : ' lobes'); },
+  ],
+};
+function evolveBase(model) { const b = new Map(); for (const p of model.parts) b.set(p.id, { rpm: p.rpm, beat: p.beat }); return b; }
+function evolveStep(model, base, n) {
+  const lib = ENGINE_FACTORY(), rng = lib.mulberry32(lib.hashStr('evolve:' + n, model.seed));
+  for (let tries = 0; tries < 8; tries++) {
+    const m = cloneModel(model), parts = m.parts.filter(p => EVOLVERS[p.type]);
+    if (!parts.length) return null;
+    const p = pick(rng, parts), desc = pick(rng, EVOLVERS[p.type])(p, rng, base.get(p.id));
+    if (!desc) continue;
+    sanitizePart(p);
+    if (!analyze(m).ok) continue;
+    try { if (!compile(m, {}).ok) continue; } catch (err) { continue; }
+    return { model: m, part: p.id, desc };
+  }
+  return null;
+}
+function setEvolve(v) {
+  const was = app.model.evolve || 0; app.model.evolve = v; app.autosaveDirty = true;
+  if (v > 0 && !(was > 0)) { app.evo = { base: evolveBase(app.model), n: 0, next: performance.now() + 60000 / v }; app.lastEditKey = null; }
+  if (v > 0 && app.evo) app.evo.next = Math.min(app.evo.next, performance.now() + 60000 / v);
+}
+function tickEvolve(now) {
+  const v = app.model.evolve || 0; if (!(v > 0) || !app.running || !app.comp) return;
+  if (!app.evo) app.evo = { base: evolveBase(app.model), n: 0, next: now + 60000 / v };
+  if (now < app.evo.next) return;
+  app.evo.next = now + 60000 / v;
+  const r = evolveStep(app.model, app.evo.base, app.evo.n++); if (!r) return;
+  const ins = $('inspector'); app.inspectorEdit = ins.contains(document.activeElement);
+  commit(r.model, [], 'evolve');
+  app.evoFlash = { id: r.part, t: now }; toast('Evolve: ' + r.desc);
+}
+function drawEvolveFlash(ctx) {
+  const f = app.evoFlash; if (!f) return;
+  const age = performance.now() - f.t; if (age > 900) { app.evoFlash = null; return; }
+  const p = app.model.parts.find(q => q.id === f.id); if (!p) return;
+  const r = selRadius(p) + 10, a = 1 - age / 900;
+  ctx.save(); ctx.strokeStyle = 'rgba(255,241,194,' + a.toFixed(3) + ')'; ctx.lineWidth = 3 / app.view.z;
+  ctx.beginPath(); ctx.arc(p.x, p.y, r + (reducedMotion ? 0 : 8 * (1 - a)), 0, TAU); ctx.stroke(); ctx.restore();
+}
 
 function makeKnob(host, o) {
   const k = { v: o.value };
@@ -2489,10 +2845,12 @@ function setMacro(name, v) { app.model.macros[name] = v; engineSend({ type: 'mac
 function buildMacros() {
   knobs.brake = makeKnob($('knobBrake'), { label: 'Brake', min: 0, max: 1, value: 0, def: 0, fmt: v => (v * 100).toFixed(0) + '%', onInput: v => setMacro('brake', v), title: 'Brake: scales every brake on the bench' });
   knobs.drive = makeKnob($('knobDrive'), { label: 'Drive', min: 0, max: 2, value: 1, def: 1, fmt: v => v.toFixed(2) + '×', onInput: v => setMacro('drive', v), title: 'Drive: scales motor speed and spring torque' });
+  knobs.evolve = makeKnob($('knobEvolve'), { label: 'Evolve', min: 0, max: 30, value: 0, def: 0, fmt: v => v < 0.5 ? 'off' : v.toFixed(0) + '/min', onInput: v => setEvolve(Math.round(v)), title: 'Evolve: the machine changes one setting of one part this many times a minute. One Undo returns to where it started.' });
   knobs.wear = makeKnob($('knobWear'), { label: 'Wear', min: 0, max: 1, value: 0, def: 0, fmt: v => (v * 100).toFixed(0) + '%', onInput: v => setMacro('wear', v), title: 'Wear: jitter and backlash rattle' });
 }
 function syncMacros() {
   for (const n of ['brake', 'drive', 'wear']) knobs[n].set(app.model.macros[n], false);
+  knobs.evolve.set(app.model.evolve || 0, false);
   const hasBrake = app.model.parts.some(p => p.type === 'brake');
   $('knobBrake').classList.toggle('disabled', !hasBrake);
   $('knobBrake').title = hasBrake ? 'Brake: scales every brake on the bench' : 'Brake: add a Brake part to an axle first';
@@ -2579,6 +2937,9 @@ function loadMachineText(text, keepUndo) {
   try { const c = compile(parsed.model, {}); if (!c.ok) { toast('Could not load: ' + c.reason, true); return false; } }
   catch (err) { toast('Could not load: ' + err.message, true); return false; }
   if (keepUndo) pushUndo(); else { app.undo = []; app.redo = []; }
+  { const keys = new Set(compile(parsed.model, {}).eng.sources.map(x => x.key)), M = parsed.model;
+    M.mute = M.mute.filter(k => keys.has(k)); M.solo = M.solo.filter(k => keys.has(k)); if (M.pulse !== 'auto' && !keys.has(M.pulse)) M.pulse = 'auto'; }
+  app.evo = null;
   app.model = parsed.model; app.sel = null; app.initState = parsed.state; app.tl = []; app.live.ang.clear(); app.live.axA.clear();
   const hasAngles = parsed.state && parsed.state.ang && Object.keys(parsed.state.ang).length;
   applyModel(true, hasAngles ? [] : phaseAll(app.model), stateToInit(parsed.state));
@@ -2593,22 +2954,10 @@ async function saveMachine() {
   downloadBlob(new Blob([text], { type: 'application/json' }), 'machine-' + stamp() + '.json');
   app.dirty = false; toast('Saved');
 }
-async function setupMidi() {
-  const M = app.midi;
-  if (!navigator.requestMIDIAccess) { toast('Web MIDI is not available in this browser', true); return; }
-  try {
-    if (!M.access) {
-      M.access = await navigator.requestMIDIAccess();
-      const bind = () => { for (const inp of M.access.inputs.values()) inp.onmidimessage = onMidi; };
-      bind(); M.access.onstatechange = bind;
-    }
-    M.learn = true; $('midiBtn').classList.add('on'); toast('MIDI learn: move a knob or fader on your controller');
-  } catch (err) { toast('MIDI access was refused', true); }
-}
 function onMidi(ev) {
   const [st, cc, val] = ev.data; if ((st & 0xf0) !== 0xb0) return;
   const M = app.midi;
-  if (M.learn) { M.cc = cc; M.learn = false; $('midiBtn').classList.remove('on'); $('midiBtn').textContent = 'MIDI CC' + cc; toast('Brake mapped to CC ' + cc); }
+  if (M.learn) { M.cc = cc; M.learn = false; toast('Brake mapped to CC ' + cc); if (M.panelOpen) buildMidiPanel(); }
   if (cc === M.cc) { const v = val / 127; setMacro('brake', v); knobs.brake.set(v, false); }
 }
 function setTool(t) { app.tool = t; $('toolBuild').classList.toggle('on', t === 'build'); $('toolPlay').classList.toggle('on', t === 'play'); $('toolBuild').setAttribute('aria-pressed', t === 'build'); $('toolPlay').setAttribute('aria-pressed', t === 'play'); }
@@ -2662,7 +3011,10 @@ function wireToolbar() {
   $('loadBtn').onclick = () => $('fileIn').click();
   $('fileIn').onchange = () => { const f = $('fileIn').files[0]; if (f) f.text().then(t => loadMachineText(t, true)); $('fileIn').value = ''; };
   $('housing').onchange = () => { pushUndo(); setHousing($('housing').value); app.dirty = true; app.autosaveDirty = true; };
-  $('midiBtn').onclick = setupMidi;
+  $('midiBtn').onclick = toggleMidiPanel;
+  $('tempo').onclick = () => { app.sel = null; renderInspector(); const f = $('inspector').querySelector('select'); if (f) f.focus(); };
+  document.addEventListener('pointerdown', e => { const P = $('midiPanel'); if (!P.hidden && !P.contains(e.target) && e.target !== $('midiBtn')) toggleMidiPanel(); });
+  $('midiPanel').addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); toggleMidiPanel(); $('midiBtn').focus(); } });
   $('rec').onclick = toggleRecord;
   $('exportBtn').onclick = exportWav;
   $('startBtn').onclick = () => { $('overlay').style.display = 'none'; startAudio(); bench.focus(); };
@@ -2674,9 +3026,9 @@ function wireToolbar() {
    ===================================================================== */
 let lastReadout = 0;
 function frame(now) {
-  tickLocal(now);
+  tickLocal(now); tickEvolve(now);
   drawBench(); drawTimeline(); drawMeter(); updateRecTime();
-  if (now - lastReadout > 150) { lastReadout = now; for (const f of liveReadouts) f(); $('zoomInfo').textContent = Math.round(app.view.z * 100) + '%'; }
+  if (now - lastReadout > 150) { lastReadout = now; for (const f of liveReadouts) f(); updateTempoChip(); $('zoomInfo').textContent = Math.round(app.view.z * 100) + '%'; }
   requestAnimationFrame(frame);
 }
 setInterval(() => {
@@ -2685,7 +3037,7 @@ setInterval(() => {
 }, 5000);
 
 // test hook (D28): deterministic offline rendering and pure helpers
-window.__ms = { renderOffline, compile, analyze, serializeMachine, parseMachine, phaseAll, PRESETS, CFG, MATERIALS, rotorInertia, app, ENGINE_FACTORY, phaseHints, makePart, newModel,
+window.__ms = { choosePulse, measureTempo, tempoPlan, midiNotesFor, evolveStep, evolveBase, midiNote, renderOffline, compile, analyze, serializeMachine, parseMachine, phaseAll, PRESETS, CFG, MATERIALS, rotorInertia, app, ENGINE_FACTORY, phaseHints, makePart, newModel,
   roundTrip(json) { const a = parseMachine(json); return serializeMachine(a.model, a.state); } };
 
 function init() {

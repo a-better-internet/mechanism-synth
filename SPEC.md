@@ -414,6 +414,9 @@ Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) 
 - **QD Opening state:** Two Gears 3:2 behind a "Click to start sound" overlay.
 - **QE Striker targets:** nearest by proximity, with an inspector override.
 
+- **Later batch (not yet scheduled):** Randomize (new machine / add part / mutate selected),
+  nine more presets, scale snap for bells, preset library, share-by-link, recorded knob moves.
+
 ## 8. Known gaps
 
 - **AC18 not verified, and keyboard play is incomplete.** Every control has a tab stop,
@@ -433,6 +436,11 @@ Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) 
 - **AC17** runs 20 seeded machines (F10), not 200.
 - Housing impulse responses, MIDI and the hum layer are present but only smoke-tested
   (no console errors); not listened to.
+- **MIDI out is tested only with a fake port.** Headless Chromium refuses Web MIDI, so no real
+  device or DAW has received notes.
+- **Tempo BPM slider spans 1–3000**, so the slider handle sits near the left for normal tempi;
+  typing is the practical way to set it.
+- **Evolve changes settings only.** It never adds, removes or moves parts (by design, D50).
 - Not tested in Firefox or Safari (Chrome/Edge only, per Q1).
 - Rate labels can overlap parts on dense machines (Factory Line); no label collision
   avoidance.
@@ -533,5 +541,139 @@ user decisions, so they are adopted for the build.
     field shake honour `prefers-reduced-motion`; bank event queues compact while busy.
   - Autosave copies the previous session's bench to `mechanism-synth:previous` on startup,
     so editing before pressing Restore can't overwrite it.
+- **D52 MIDI clock mapping:** `getOutputTimestamp()` jitters by about 0.07 ms in Chromium (with
+  `performance.now()` at 0.1 ms resolution), so the audio→performance offset is a running mean
+  (then a slow follower) that resets only on a jump of more than 5 ms. A per-note lookup gave
+  0.2 ms of timing spread.
+- **D53 Timeline is cleared when the worklet takes over** from the silent pre-start engine. The two
+  run on different clocks, and mixing them showed doubled ticks and a doubled BPM.
 - **D43 Tests:** `tests/acceptance.cjs` (AC1–AC17; `--realtime` adds AC15) and
   `tests/ui.cjs` (pointer-driven build/grab/undo with screenshots).
+
+## 11. Batch 2: tempo, mute/solo, MIDI out, Evolve (requested by the user 2026-12-24)
+
+Goal: make the instrument easier to play with others and to leave running. The user chose
+these four from a list of options; Randomize, more presets and scale snap stay in Open
+questions for a later batch.
+
+### Decisions
+
+- **D45 Main pulse.** The tempo shown is the rate of one event source, the *pulse*.
+  - **Auto choice:**
+    1. The escapement if there is one.
+    2. Otherwise the busiest discrete source that strikes something (pin or cam) at
+       0.5–12 events/s.
+    3. Otherwise the busiest other discrete source (ratchet, or a mesh below the whine
+       threshold).
+  - **Override:** the machine inspector can pin the pulse to any row. The choice is saved
+    in the model as `pulse` (`"auto"` or a source key).
+  - *Reason:* a clock's tick is what people count. On a geared machine the pins are the
+    rhythm; a 36 Hz mesh is a pitch, not a tempo.
+- **D46 Tempo is measured, not computed.** BPM = 60 / median of the pulse's last 4
+  inter-onset intervals (8 reacted too slowly: a held train still read full speed after 2 s) (engine timestamps, so sample-exact). It shows "—" when the pulse
+  is silent for longer than 2 s or is in whine.
+  - *Reason:* a spring clock slows as it runs down and a grabbed train slows. The readout
+    must show what you hear, not the nominal speed.
+- **D47 Set speed from a target BPM** (inspector field "Tempo BPM" on the pulse part, and
+  on the machine inspector for the pulse).
+  - **Escapement pulse:** sets `beat = BPM/60`.
+  - **Motor-driven pulse in speed mode:** scales the driving motor's rpm by
+    `target / nominal`. The nominal rate comes from the gear ratios:
+    `events/s = |k_src / k_motor| · rpm/60 · mult`. It is clamped to the motor's
+    0–600 rpm; if the clamp bites, the field flashes and shows the reachable BPM.
+  - **Spring-driven trains without an escapement, torque-mode motors and undriven
+    trains:** the field is read-only, with a reason. Their speed is set by load, not by a
+    setting.
+  - It is one undoable edit.
+- **D48 Mute and solo per timeline row.**
+  - Each row's label column has M and S toggles. The keyboard reaches them through the
+    timeline (focusable; Up/Down chooses a row, `M` mutes, `S` solos, `0` clears all).
+  - **Rules:** if any row is soloed, only soloed rows sound; otherwise every unmuted row
+    sounds. Under solo, sounds with no row (motor hum, winding clicks, overload clunks)
+    are silent too. Striking a bell by hand always sounds.
+  - **Mixer only:** mute/solo never changes physics, event detection or the random
+    streams, so the event log is identical with any mix (needed for MIDI and
+    determinism). A silenced source skips its bank excitation; muted rows' ticks are
+    drawn at 30% opacity.
+  - The mix is saved in the model (`mute`, `solo`: arrays of source keys). Keys that no
+    longer exist are dropped on load.
+- **D49 MIDI out.**
+  - The MIDI button opens a small panel: output port (None or each port), MIDI delay
+    (0–200 ms, default 40), Learn brake CC (the old behaviour), and a "notes off" panic
+    button.
+  - **Note mapping:**
+    - pins and cams that strike a bell, plate or box send the target's pitch as the
+      nearest note (`69 + 12·log2(f/440)`) on channel 1;
+    - unpitched sources go on channel 10 with General MIDI percussion notes: tick 76,
+      tock 77, ratchet 69, mesh 42, untargeted pin 75, untargeted cam 36;
+    - creaks and rattles send nothing.
+  - **Velocity** = `round(clamp(sqrt(level), 0.05, 1) · 127)`; note length 60 ms.
+  - Sources in whine (> 25 events/s) send nothing, so a fast train cannot flood the
+    port. Muted rows send nothing; MIDI follows the mix.
+  - **Timing:** engine time maps to `performance.now()` by the minimum
+    `wall − engine` offset over the last 2 s of snapshots (the least-delayed snapshot).
+    Each note is scheduled with `output.send(data, ts)` at that time plus the MIDI delay,
+    so relative timing stays sample-exact and is not affected by snapshot jitter.
+  - The port choice is not saved in the machine file (it belongs to the computer).
+- **D50 Evolve.**
+  - A fourth footer knob, *Evolve*, sets 0–30 changes per minute; 0 is off.
+  - **What a step does:** picks one part and changes one setting. It never moves, adds or
+    removes parts, so the machine stays valid and recognisable. Possible changes:
+    - bell, plate or box pitch by a just interval (9/8, 6/5, 5/4, 4/3, 3/2, up or down,
+      within 80–4000 Hz);
+    - resonator decay or material;
+    - gear pins ±1 (0–4) or material;
+    - motor rpm by ×4/3, ×3/2, ×3/4 or ×2/3, kept within 0.5–2× of its rpm when Evolve
+      was turned on;
+    - escapement beat ±10%, again within 0.5–2× of its start;
+    - cam lobes ±1.
+  - **Safety and determinism:** every candidate is checked with `analyze` and compile;
+    a step tries up to 8 candidates. The PRNG is seeded from `seed + step count`, so the
+    same machine and seed evolve the same way.
+  - **Undo:** all steps since Evolve was turned on form one undo entry, so one Undo
+    returns to the machine as it was. A manual edit starts a new entry.
+  - **Feedback:** the changed part flashes on the bench and the hint bar names the
+    change (e.g. "Evolve: bell p4 1320 → 1485 Hz").
+  - The knob value is saved as `evolve`.
+- **D51 File format** stays version 1. `pulse`, `mute`, `solo` and `evolve` are optional
+  fields; older files load with their defaults.
+
+### Acceptance criteria
+
+- [x] **AC19** Tempo readout:
+  - Two Gears auto pulse is the 12T pin and reads 180 ± 0.5 BPM;
+  - Mantel Clock reads 120 ± 1 BPM;
+  - pinning the pulse to the 18T pin reads 120 ± 0.5 BPM;
+  - a grab or brake that slows the train lowers the reading within 2 s.
+- [x] **AC20** Set speed from BPM:
+  - Two Gears, target 120 on the 12T: motor rpm becomes 120, and a 10 s offline render
+    gives 20 ± 1 12T pin events;
+  - Mantel Clock, target 90: `beat` = 1.5;
+  - a spring train without an escapement shows the field read-only;
+  - a target that needs more than 600 rpm is clamped and flagged;
+  - each change is one Undo.
+- [x] **AC21** Mute/solo:
+  - for every preset, the offline event log is byte-identical for no mix, all muted and
+    one soloed;
+  - all muted gives silence (RMS < −100 dBFS after the first 0.2 s tail; hum off, as hum has no
+    row and only solo silences it);
+  - soloing row X gives sample-identical audio to muting every row but X (with hum off);
+  - the mix survives save/load;
+  - the timeline toggles work by mouse and by keyboard.
+- [x] **AC22** MIDI out (fake output in the test):
+  - Two Gears for 4 s sends one note-on per pin event, channel 1;
+  - the 1320 Hz bell maps to note 88 and the 520 Hz plate to note 72;
+  - every sent timestamp keeps a constant offset from its engine onset, within 0.1 ms
+    (measured spread 0.006–0.008 ms);
+  - every note-on has a note-off 60 ms later;
+  - muted rows and whining sources send nothing;
+  - with no output chosen, nothing is sent and nothing throws.
+- [x] **AC23** Evolve:
+  - 200 steps on every preset keep `analyze` and compile ok, never move a part, keep
+    every value within its inspector range, and are identical on two runs with the same
+    seed;
+  - in the live UI, Evolve at 30/min changes the model within 5 s, flashes the part and
+    names the change;
+  - one Undo restores the pre-Evolve machine.
+- [x] **AC24** No regressions: AC1–AC17 and `tests/ui.cjs` still pass. No console errors.
+  The footer and toolbar still fit at 1100×680 and 1440×900.

@@ -284,6 +284,149 @@ const realtime = args.includes('--realtime');
     return { pass: fails === 0 && built >= 15 && worstW <= 400.0001, detail: `${built} machines, ${fails} with non-finite or > 1.0 samples ${notes.join(',')}; max |omega| ${worstW.toFixed(1)} rad/s` };
   }));
 
+  // ---------- Batch 2 (SPEC section 11) ----------
+  page.on('dialog', d => d.accept());
+  const ensureStarted = async () => { if (!(await ev(() => !!window.__ms.app.audio))) { await page.click('#startBtn'); await page.waitForTimeout(600); } };
+  const loadPreset = async i => { await ensureStarted(); await page.click('#presetList button:nth-child(' + (i + 1) + ')'); };
+
+  await run('AC19', async () => {
+    await ensureStarted();
+    await loadPreset(0); await page.waitForTimeout(3500);
+    const a = await ev(() => window.__ms.app.tempo);
+    await ev(() => { window.__ms.app.model.pulse = 'pin:p3'; }); await page.waitForTimeout(400);
+    const b = await ev(() => window.__ms.app.tempo);
+    await ev(() => { window.__ms.app.model.pulse = 'auto'; });
+    // hold the 18T: the train slows and the reading follows within 2 s
+    await ev(() => engineSend({ type: 'grab', part: 'p3', angle: 0 })); await page.waitForTimeout(2000);
+    const c = await ev(() => window.__ms.app.tempo);
+    await ev(() => engineSend({ type: 'grabEnd', vel: 0 }));
+    await loadPreset(2); await page.waitForTimeout(5000);
+    const d = await ev(() => window.__ms.app.tempo);
+    const ok = a.key === 'pin:p2' && Math.abs(a.bpm - 180) <= 0.5 && b.key === 'pin:p3' && Math.abs(b.bpm - 120) <= 0.5 && c.bpm !== null && c.bpm < 0.85 * a.bpm && d.key === 'esc:p6' && Math.abs(d.bpm - 120) <= 1;
+    const f = x => x.key + ' ' + (x.bpm ? x.bpm.toFixed(2) : '-');
+    return { pass: ok, detail: `Two Gears auto ${f(a)}; pinned 18T ${f(b)}; while held ${f(c)}; Mantel Clock ${f(d)}` };
+  });
+
+  await run('AC20', async () => {
+    const r = await ev(() => {
+      const M = window.__ms, load = j => M.parseMachine(j).model;
+      const m = load(M.PRESETS[0].json), c = M.compile(m, {}), plan = M.tempoPlan(m, c, 'pin:p2');
+      const r1 = plan.apply(m, 120), rpm = m.parts.find(p => p.id === 'p1').rpm;
+      const o = M.renderOffline(M.serializeMachine(m), 10, [], { silent: true }), si = o.sources.indexOf('pin:p2');
+      const pins = o.events.filter(e => e.s === si && e.k === 'pin').length;
+      const m2 = load(M.PRESETS[2].json), p2 = M.tempoPlan(m2, M.compile(m2, {}), 'esc:p6'); p2.apply(m2, 90);
+      const beat = m2.parts.find(p => p.id === 'p6').beat;
+      // a spring-driven train with no escapement
+      const m3 = M.newModel(); m3.parts = [Object.assign(M.makePart('spring', 0, 0), { id: 'p1' }), Object.assign(M.makePart('gear', 0, 0, { teeth: 24, pins: 1 }), { id: 'p2' })];
+      const p3 = M.tempoPlan(m3, M.compile(m3, {}), 'pin:p2');
+      const m4 = load(M.PRESETS[0].json), r4 = M.tempoPlan(m4, M.compile(m4, {}), 'pin:p2').apply(m4, 1000);
+      // a clock train pin: the plan sets the escapement beat
+      const m5 = load(M.PRESETS[2].json), pk = M.compile(m5, {}).eng.sources.find(s => s.kind === 'pin').key, p5 = M.tempoPlan(m5, M.compile(m5, {}), pk);
+      return { rpm, r1, pins, beat, p3: p3.kind + ' (' + p3.reason + ')', r4, rpm4: m4.parts.find(p => p.id === 'p1').rpm, p5kind: p5.kind, p5bpm: p5.bpm };
+    });
+    // one Undo per change, live
+    await loadPreset(0); await page.waitForTimeout(300);
+    const u = await ev(() => { const a = window.__ms.app, n = a.undo.length; setTempo('pin:p2', 150); const n2 = a.undo.length, rpm = a.model.parts.find(p => p.id === 'p1').rpm; undo(); return { added: n2 - n, rpm, back: a.model.parts.find(p => p.id === 'p1').rpm }; });
+    const ok = r.rpm === 120 && Math.abs(r.pins - 20) <= 1 && r.beat === 1.5 && r.p3.startsWith('none') && r.r4.clamped && r.rpm4 === 600 && Math.abs(r.r4.bpm - 600) < 1e-6 && r.p5kind === 'esc' && u.added === 1 && u.rpm === 150 && u.back === 180;
+    return { pass: ok, detail: `120 BPM -> ${r.rpm} rpm, ${r.pins} pins in 10 s; Mantel 90 BPM -> beat ${r.beat}; spring train: ${r.p3}; 1000 BPM clamped ${r.r4.clamped} at ${r.rpm4} rpm (${r.r4.bpm.toFixed(0)} BPM); clock-train pin plan ${r.p5kind} (${r.p5bpm.toFixed(2)} BPM); live: ${u.added} undo entry, 150 BPM -> ${u.rpm} rpm, undo -> ${u.back}` };
+  });
+
+  await run('AC21', async () => {
+    const r = await ev(() => {
+      const M = window.__ms, out = []; let ok = true;
+      const rms = (o, from) => { let s = 0, n = 0; for (let i = Math.round(from * o.sr); i < o.left.length; i++) { s += o.left[i] ** 2 + o.right[i] ** 2; n += 2; } return 20 * Math.log10(Math.sqrt(s / n) + 1e-30); };
+      for (const pr of M.PRESETS) {
+        const base = JSON.parse(pr.json); for (const p of base.parts) if (p.type === 'motor') p.hum = false;
+        const keys = M.compile(M.parseMachine(JSON.stringify(base)).model, {}).eng.sources.map(s => s.key);
+        const mk = (mute, solo) => Object.assign(JSON.parse(JSON.stringify(base)), { mute, solo });
+        const a = M.renderOffline(mk([], []), 3), b = M.renderOffline(mk(keys, []), 3);
+        const x = keys.find(k => /^(pin|esc|mesh|cam)/.test(k)) || keys[0];
+        const s1 = M.renderOffline(mk([], [x]), 3), s2 = M.renderOffline(mk(keys.filter(k => k !== x), []), 3);
+        const evSame = JSON.stringify(a.events) === JSON.stringify(b.events) && JSON.stringify(a.events) === JSON.stringify(s1.events);
+        let same = s1.left.length === s2.left.length; for (let i = 0; same && i < s1.left.length; i++) if (s1.left[i] !== s2.left[i] || s1.right[i] !== s2.right[i]) same = false;
+        const quiet = rms(b, 0.2), loud = rms(a, 0.2);
+        const rt = M.roundTrip(JSON.stringify(mk([x], [x])));
+        const kept = JSON.parse(rt).mute[0] === x && JSON.parse(rt).solo[0] === x;
+        const pass = evSame && same && quiet < -100 && kept; ok = ok && pass;
+        out.push(`${pr.name}: events same ${evSame}, solo==mute-others ${same}, all muted ${quiet.toFixed(0)} dB (open ${loud.toFixed(0)}), saved ${kept}`);
+      }
+      return { ok, out };
+    });
+    // the toggles by mouse and keyboard
+    await loadPreset(0); await page.waitForTimeout(400);
+    const box = await page.locator('#timeline').boundingBox();
+    const L = await ev(() => window.__ms.app.tlLayout);
+    await page.mouse.click(box.x + L.mx + 7, box.y + 4 + L.rh * 1.5);
+    const afterClick = await ev(() => window.__ms.app.model.mute.slice());
+    await page.locator('#timeline').focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('s');
+    const afterKey = await ev(() => ({ solo: window.__ms.app.model.solo.slice(), label: document.getElementById('timeline').getAttribute('aria-label') }));
+    await page.keyboard.press('0');
+    const cleared = await ev(() => window.__ms.app.model.mute.length + window.__ms.app.model.solo.length);
+    const ui = afterClick[0] === L.keys[1] && afterKey.solo[0] === L.keys[2] && cleared === 0 && /soloed/.test(afterKey.label);
+    return { pass: r.ok && ui, detail: r.out.join('; ') + `; mouse mutes ${afterClick}, keyboard solos ${afterKey.solo}, 0 clears: ${cleared === 0}` };
+  });
+
+  await run('AC22', async () => {
+    await loadPreset(0); await page.waitForTimeout(1500);
+    const r = await ev(async () => {
+      const app = window.__ms.app, sent = [];
+      app.midi.out = { id: 'fake', name: 'fake', send(d, t) { sent.push([d[0], d[1], d[2], t]); } };
+      const seen = new Map(), grabEv = () => { for (const e of app.tl) if (e.k === 'pin' && e.key === 'pin:p2') seen.set(e.t, e.t); };
+      const t0 = engineTime(); for (let i = 0; i < 8; i++) { await new Promise(res => setTimeout(res, 500)); grabEv(); } const t1 = engineTime();
+      app.model.mute = ['pin:p3']; sendMix(); const n0 = sent.length;
+      await new Promise(res => setTimeout(res, 1500));
+      const afterMute = sent.slice(n0).filter(s => (s[0] & 0xf0) === 0x90 && s[1] === 72).length;
+      app.model.mute = []; sendMix(); app.midi.out = null;
+      await new Promise(res => setTimeout(res, 500));
+      const ons = sent.slice(0, n0).filter(s => (s[0] & 0xf0) === 0x90), offs = sent.slice(0, n0).filter(s => (s[0] & 0xf0) === 0x80);
+      const evs = [...seen.values()].sort((a, b) => a - b);
+      const bell = ons.filter(s => s[1] === 88).map(s => s[3]);
+      // match each sent note to its engine onset: the offset (sent ms - engine ms) must be constant
+      let bestK = 0, bestN = -1;
+      for (const e of evs) { const K = bell[0] - e * 1000, m = bell.filter(b => evs.some(x => Math.abs(b - x * 1000 - K) < 0.05)).length; if (m > bestN) { bestN = m; bestK = K; } }
+      const offs2 = bell.map(b => { let d = Infinity; for (const x of evs) { const v = b - x * 1000 - bestK; if (Math.abs(v) < Math.abs(d)) d = v; } return d; }).filter(d => Math.abs(d) < 0.05);
+      const worst = offs2.length ? Math.max(...offs2) - Math.min(...offs2) : 99, n = offs2.length;
+      const pairs = ons.every(on => offs.some(of => of[1] === on[1] && (of[0] & 15) === (on[0] & 15) && Math.abs(of[3] - on[3] - 60) < 1e-6));
+      const notes = [...new Set(ons.map(s => (s[0] & 15) + ':' + s[1]))].sort();
+      return { ons: ons.length, bells: bell.length, plates: ons.filter(s => s[1] === 72).length, notes, worst, pairs, afterMute, span: t1 - t0, n };
+    });
+    const ok = r.notes.join(',') === '0:72,0:88' && r.bells >= 11 && r.plates >= 7 && r.pairs && r.worst < 0.1 && r.n === r.bells && r.afterMute === 0 && logs.length === 0;
+    return { pass: ok, detail: `note-ons ${r.ons} (bell ${r.bells}, plate ${r.plates}) as ch:note ${r.notes.join(' ')}; timing spread ${r.worst.toFixed(4)} ms over ${r.n} matched notes; note-offs at +60 ms ${r.pairs}; plate notes while muted ${r.afterMute}; console ${logs.length ? logs.join('|') : 'clean'}` };
+  });
+
+  await run('AC23', async () => {
+    const r = await ev(() => {
+      const M = window.__ms, out = []; let ok = true;
+      for (const pr of M.PRESETS) {
+        const run = () => {
+          let m = M.parseMachine(pr.json).model; const base = M.evolveBase(m), pos0 = JSON.stringify(m.parts.map(p => [p.id, p.x, p.y, p.layer]));
+          let changes = 0, bad = 0;
+          for (let n = 0; n < 200; n++) {
+            const s = M.evolveStep(m, base, n); if (!s) continue; changes++; m = s.model;
+            if (!M.analyze(m).ok || !M.compile(m, {}).ok) bad++;
+            if (JSON.stringify(m.parts.map(p => [p.id, p.x, p.y, p.layer])) !== pos0) bad++;
+            const j = M.serializeMachine(m); if (M.roundTrip(j) !== j) bad++;   // round-trip clamps nothing => all values in range
+          }
+          return { j: M.serializeMachine(m), changes, bad };
+        };
+        const a = run(), b = run(), pass = a.bad === 0 && a.j === b.j && a.changes > 150;
+        ok = ok && pass; out.push(`${pr.name} ${a.changes} changes, ${a.bad} bad, repeatable ${a.j === b.j}`);
+      }
+      return { ok, out };
+    });
+    await loadPreset(0); await page.waitForTimeout(300);
+    const before = await ev(() => JSON.stringify(window.__ms.app.model.parts));
+    const t0 = Date.now();
+    await ev(() => { knobs.evolve.set(30, true); });
+    let changed = false, toastText = '', flashed = false;
+    while (Date.now() - t0 < 5000 && !changed) { await page.waitForTimeout(100); const s = await ev(() => ({ c: JSON.stringify(window.__ms.app.model.parts), t: document.getElementById('toast').textContent, f: !!window.__ms.app.evoFlash })); changed = s.c !== before; toastText = s.t; flashed = flashed || s.f; }
+    const dt = (Date.now() - t0) / 1000;
+    await page.waitForTimeout(2300);
+    const after = await ev(() => { knobs.evolve.set(0, true); undo(); return { parts: JSON.stringify(window.__ms.app.model.parts), evolve: window.__ms.app.model.evolve }; });
+    const ok = r.ok && changed && /^Evolve: /.test(toastText) && flashed && after.parts === before;
+    return { pass: ok, detail: r.out.join('; ') + `; live: changed after ${dt.toFixed(1)} s, "${toastText}", flash ${flashed}, one Undo restores: ${after.parts === before}` };
+  });
+
   if (realtime) await run('AC15', async () => {
     await page.click('#presetList button:nth-child(4)');
     await page.waitForTimeout(1000);
