@@ -326,9 +326,9 @@ const realtime = args.includes('--realtime');
     });
     // one Undo per change, live
     await loadPreset(0); await page.waitForTimeout(300);
-    const u = await ev(() => { const a = window.__ms.app, n = a.undo.length; setTempo('pin:p2', 150); const n2 = a.undo.length, rpm = a.model.parts.find(p => p.id === 'p1').rpm; undo(); return { added: n2 - n, rpm, back: a.model.parts.find(p => p.id === 'p1').rpm }; });
+    const u = await ev(() => { const a = window.__ms.app, n = a.undo.length; for (const b of [130, 140, 150]) setTempo('pin:p2', b); const n2 = a.undo.length, rpm = a.model.parts.find(p => p.id === 'p1').rpm; undo(); return { added: n2 - n, rpm, back: a.model.parts.find(p => p.id === 'p1').rpm }; });
     const ok = r.rpm === 120 && Math.abs(r.pins - 20) <= 1 && r.beat === 1.5 && r.p3.startsWith('none') && r.r4.clamped && r.rpm4 === 600 && Math.abs(r.r4.bpm - 600) < 1e-6 && r.p5kind === 'esc' && u.added === 1 && u.rpm === 150 && u.back === 180;
-    return { pass: ok, detail: `120 BPM -> ${r.rpm} rpm, ${r.pins} pins in 10 s; Mantel 90 BPM -> beat ${r.beat}; spring train: ${r.p3}; 1000 BPM clamped ${r.r4.clamped} at ${r.rpm4} rpm (${r.r4.bpm.toFixed(0)} BPM); clock-train pin plan ${r.p5kind} (${r.p5bpm.toFixed(2)} BPM); live: ${u.added} undo entry, 150 BPM -> ${u.rpm} rpm, undo -> ${u.back}` };
+    return { pass: ok, detail: `120 BPM -> ${r.rpm} rpm, ${r.pins} pins in 10 s; Mantel 90 BPM -> beat ${r.beat}; spring train: ${r.p3}; 1000 BPM clamped ${r.r4.clamped} at ${r.rpm4} rpm (${r.r4.bpm.toFixed(0)} BPM); clock-train pin plan ${r.p5kind} (${r.p5bpm.toFixed(2)} BPM); live: ${u.added} undo entry for a 3-step drag, 150 BPM -> ${u.rpm} rpm, undo -> ${u.back}` };
   });
 
   await run('AC21', async () => {
@@ -390,8 +390,15 @@ const realtime = args.includes('--realtime');
       const notes = [...new Set(ons.map(s => (s[0] & 15) + ':' + s[1]))].sort();
       return { ons: ons.length, bells: bell.length, plates: ons.filter(s => s[1] === 72).length, notes, worst, pairs, afterMute, span: t1 - t0, n };
     });
-    const ok = r.notes.join(',') === '0:72,0:88' && r.bells >= 11 && r.plates >= 7 && r.pairs && r.worst < 0.1 && r.n === r.bells && r.afterMute === 0 && logs.length === 0;
-    return { pass: ok, detail: `note-ons ${r.ons} (bell ${r.bells}, plate ${r.plates}) as ch:note ${r.notes.join(' ')}; timing spread ${r.worst.toFixed(4)} ms over ${r.n} matched notes; note-offs at +60 ms ${r.pairs}; plate notes while muted ${r.afterMute}; console ${logs.length ? logs.join('|') : 'clean'}` };
+    const w = await ev(() => {
+      const M = window.__ms, m = M.parseMachine(M.PRESETS[0].json).model, c = M.compile(m, {});
+      const o = M.renderOffline(M.PRESETS[0].json, 2, [], { silent: true });
+      const slow = new Map(c.eng.sources.map(x => [x.key, 3])), fast = new Map(c.eng.sources.map(x => [x.key, x.kind === 'mesh' ? 36 : 3]));
+      const discrete = o.events.filter(e => ['pin', 'mesh'].includes(e.k)).length;
+      return { all: M.midiNotesFor(o.events, c, m, slow).length, noWhine: M.midiNotesFor(o.events, c, m, fast).length, discrete, pins: o.events.filter(e => e.k === 'pin').length };
+    });
+    const ok = w.all === w.discrete && w.noWhine === w.pins && r.ons === r.bells + r.plates && r.notes.join(',') === '0:72,0:88' && r.bells >= 11 && r.plates >= 7 && r.pairs && r.worst < 0.1 && r.n === r.bells && r.afterMute === 0 && logs.length === 0;
+    return { pass: ok, detail: `note-ons ${r.ons} (bell ${r.bells}, plate ${r.plates}) as ch:note ${r.notes.join(' ')}; timing spread ${r.worst.toFixed(4)} ms over ${r.n} matched notes; note-offs at +60 ms ${r.pairs}; offline: ${w.all} notes for ${w.discrete} pin+mesh events, ${w.noWhine} when the mesh whines (pins ${w.pins}); plate notes while muted ${r.afterMute}; console ${logs.length ? logs.join('|') : 'clean'}` };
   });
 
   await run('AC23', async () => {
@@ -422,9 +429,11 @@ const realtime = args.includes('--realtime');
     while (Date.now() - t0 < 5000 && !changed) { await page.waitForTimeout(100); const s = await ev(() => ({ c: JSON.stringify(window.__ms.app.model.parts), t: document.getElementById('toast').textContent, f: !!window.__ms.app.evoFlash })); changed = s.c !== before; toastText = s.t; flashed = flashed || s.f; }
     const dt = (Date.now() - t0) / 1000;
     await page.waitForTimeout(2300);
-    const after = await ev(() => { knobs.evolve.set(0, true); undo(); return { parts: JSON.stringify(window.__ms.app.model.parts), evolve: window.__ms.app.model.evolve }; });
-    const ok = r.ok && changed && /^Evolve: /.test(toastText) && flashed && after.parts === before;
-    return { pass: ok, detail: r.out.join('; ') + `; live: changed after ${dt.toFixed(1)} s, "${toastText}", flash ${flashed}, one Undo restores: ${after.parts === before}` };
+    const after = await ev(() => { undo(); return { parts: JSON.stringify(window.__ms.app.model.parts), evolve: window.__ms.app.model.evolve, knob: knobs.evolve.v }; });
+    await page.waitForTimeout(2500);
+    const still = await ev(() => JSON.stringify(window.__ms.app.model.parts));
+    const ok = r.ok && changed && /^Evolve: /.test(toastText) && flashed && after.parts === before && after.evolve === 0 && after.knob === 0 && still === before;
+    return { pass: ok, detail: r.out.join('; ') + `; live: changed after ${dt.toFixed(1)} s, "${toastText}", flash ${flashed}, one Undo (while running) restores: ${after.parts === before}, turns Evolve off: ${after.evolve === 0 && after.knob === 0}, no further change: ${still === before}` };
   });
 
   if (realtime) await run('AC15', async () => {

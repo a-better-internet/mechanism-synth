@@ -440,6 +440,9 @@ Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) 
   device or DAW has received notes.
 - **Tempo BPM slider spans 1–3000**, so the slider handle sits near the left for normal tempi;
   typing is the practical way to set it.
+- **Batch 2 test gaps (reviewer pass 2):** AC19 slows the train by grab, not brake; AC21 checks
+  the mix offline, not the live `mix` message's audio; MIDI notes on one pitch closer than
+  60 ms are cut short by the earlier note-off.
 - **Evolve changes settings only.** It never adds, removes or moves parts (by design, D50).
 - Not tested in Firefox or Safari (Chrome/Edge only, per Q1).
 - Rate labels can overlap parts on dense machines (Factory Line); no label collision
@@ -571,14 +574,17 @@ questions for a later batch.
     rhythm; a 36 Hz mesh is a pitch, not a tempo.
 - **D46 Tempo is measured, not computed.** BPM = 60 / median of the pulse's last 4
   inter-onset intervals (8 reacted too slowly: a held train still read full speed after 2 s) (engine timestamps, so sample-exact). It shows "—" when the pulse
-  is silent for longer than 2 s or is in whine.
+  has been silent for longer than max(2 s, 2.5 × its interval), or is in whine. The auto pulse is
+  sticky: it stays on the chosen source while that source still sounds (within 3 s), so a grab
+  or stall does not swap it.
   - *Reason:* a spring clock slows as it runs down and a grabbed train slows. The readout
     must show what you hear, not the nominal speed.
 - **D47 Set speed from a target BPM** (inspector field "Tempo BPM" on the pulse part, and
   on the machine inspector for the pulse).
   - **Escapement pulse:** sets `beat = BPM/60`.
-  - **Motor-driven pulse in speed mode:** scales the driving motor's rpm by
-    `target / nominal`. The nominal rate comes from the gear ratios:
+  - **Motor-driven pulse in speed mode:** sets each speed-mode motor on the train to the rpm
+    that gives the target through its own ratio (for one motor, the same as scaling its rpm by
+    `target / nominal`; with several, it keeps them in agreement). The nominal rate comes from the gear ratios:
     `events/s = |k_src / k_motor| · rpm/60 · mult`. It is clamped to the motor's
     0–600 rpm; if the clamp bites, the field flashes and shows the reachable BPM.
   - **Spring-driven trains without an escapement, torque-mode motors and undriven
@@ -596,7 +602,9 @@ questions for a later batch.
     determinism). A silenced source skips its bank excitation; muted rows' ticks are
     drawn at 30% opacity.
   - The mix is saved in the model (`mute`, `solo`: arrays of source keys). Keys that no
-    longer exist are dropped on load.
+    longer exist are dropped after every compile, so a reused part id can't inherit an old
+    mute. Mix, pulse and Evolve rate are session settings: Undo and Redo keep the current ones.
+  - Winding clicks and clunks follow their train's strain row.
 - **D49 MIDI out.**
   - The MIDI button opens a small panel: output port (None or each port), MIDI delay
     (0–200 ms, default 40), Learn brake CC (the old behaviour), and a "notes off" panic
@@ -610,8 +618,9 @@ questions for a later batch.
   - **Velocity** = `round(clamp(sqrt(level), 0.05, 1) · 127)`; note length 60 ms.
   - Sources in whine (> 25 events/s) send nothing, so a fast train cannot flood the
     port. Muted rows send nothing; MIDI follows the mix.
-  - **Timing:** engine time maps to `performance.now()` by the minimum
-    `wall − engine` offset over the last 2 s of snapshots (the least-delayed snapshot).
+  - **Timing:** engine time maps to audio-context time exactly (the worklet reports the
+    offset), then to `performance.now()` through `getOutputTimestamp()` averaged as in D52.
+    Without the worklet, it falls back to the least-delayed snapshot of the last 2 s.
     Each note is scheduled with `output.send(data, ts)` at that time plus the MIDI delay,
     so relative timing stays sample-exact and is not affected by snapshot jitter.
   - The port choice is not saved in the machine file (it belongs to the computer).
@@ -631,7 +640,10 @@ questions for a later batch.
     a step tries up to 8 candidates. The PRNG is seeded from `seed + step count`, so the
     same machine and seed evolve the same way.
   - **Undo:** all steps since Evolve was turned on form one undo entry, so one Undo
-    returns to the machine as it was. A manual edit starts a new entry.
+    returns to the machine as it was. An Undo while Evolve runs also turns Evolve off;
+    otherwise the next step would change the machine again. A manual edit starts a new entry.
+  - Evolve also steps from engine snapshots while the tab is hidden, so it keeps going in
+    the background.
   - **Feedback:** the changed part flashes on the bench and the hint bar names the
     change (e.g. "Evolve: bell p4 1320 → 1485 Hz").
   - The knob value is saved as `evolve`.

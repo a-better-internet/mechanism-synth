@@ -40,6 +40,7 @@ button.on { background:var(--brass); color:#1d1a16; border-color:var(--brass-hi)
 .popover h4 { margin:0 0 6px; font-size:12px; color:var(--brass-hi); letter-spacing:.04em; }
 .popover .field { grid-template-columns: 72px minmax(0,1fr); }
 .field .ro.dim { color:var(--ink-dim); font-family:inherit; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 #timeline:focus-visible { outline:2px solid var(--brass); outline-offset:-2px; }
 #status.ok { color:var(--brass-hi); border-color:var(--brass); }
 #status.bad { color:var(--danger); border-color:var(--danger); }
@@ -160,7 +161,7 @@ footer { grid-row:3; grid-column:1/4; display:grid; grid-template-columns: minma
   <aside id="inspector" aria-label="Inspector"></aside>
 
   <footer>
-    <div id="tlWrap"><canvas id="timeline" aria-label="Event timeline"></canvas></div>
+    <div id="tlWrap"><canvas id="timeline" role="application" aria-roledescription="timeline" aria-label="Event timeline"></canvas><div id="tlStatus" class="sr-only" aria-live="polite"></div></div>
     <div id="macros">
       <div id="knobBrake"></div><div id="knobDrive"></div><div id="knobWear"></div><div id="knobEvolve"></div>
       <div id="meterBox"><canvas id="meter" aria-label="Master meter"></canvas></div>
@@ -570,7 +571,7 @@ function ENGINE_FACTORY() {
       while (sp.clickAcc >= step) {
         sp.clickAcc -= step;
         const t = this.sample + this.D;
-        if (sp.bank && !this.soloOn) sp.bank.push(t, 0.55, 0.2, 0, 0.8);
+        if (sp.bank && !this.quiet(this.groups[this.axles[sp.axle].group].strainSrc)) sp.bank.push(t, 0.55, 0.2, 0, 0.8);
         this.logEv(sp.src, t, 'wind', 0.55);
       }
       if (sp.w > sp.W) {   // over-wound: the spring slips with a loud release clunk
@@ -1576,6 +1577,12 @@ function applyModel(reset, hints, init) {
   const comp = compile(app.model, { hints: hints || [], init: init || null, macros: reset ? app.model.macros : null });
   if (!comp.ok) { toast(comp.reason, true); return false; }
   comp.eng.ver = ++app.ver; app.comp = comp; app.compByVer.set(comp.eng.ver, comp);
+  { // mute/solo/pulse keys of parts that no longer exist must not attach to a new part with a reused id
+    const keys = new Set(comp.eng.sources.map(x => x.key)), M = app.model;
+    M.mute = (M.mute || []).filter(k => keys.has(k)); M.solo = (M.solo || []).filter(k => keys.has(k));
+    if (M.pulse !== 'auto' && !keys.has(M.pulse)) M.pulse = 'auto';
+    comp.eng.mix = { mute: M.mute.slice(), solo: M.solo.slice() };
+  }
   for (const v of app.compByVer.keys()) if (v < app.ver - 4) app.compByVer.delete(v);
   engineSend({ type: 'load', c: comp.eng, reset: !!reset });
   if (reset) engineSend({ type: 'macro', v: Object.assign({}, app.model.macros) });
@@ -1658,6 +1665,7 @@ function onSnap(s) {
     app.tl.push({ t: ev.t, key: src.key, l: ev.l, k: ev.k });
   }
   noteSnapClock(s);
+  if (document.hidden) tickEvolve(performance.now());
   if (app.midi.out && s.ev.length) sendMidiNotes(s.ev, comp);
   const cut = s.t - 4.5; let i = 0; while (i < app.tl.length && app.tl[i].t < cut) i++;
   if (i > 0) app.tl.splice(0, i);
@@ -2124,7 +2132,12 @@ function redo() { if (app.redo.length) restoreSnapshot(app.redo, app.undo); }
 /* Swap in a JSON snapshot and bring engine, knobs, housing and volume in line with it. */
 function restoreSnapshot(from, to) {
   const prev = app.model; to.push(JSON.stringify(prev));
-  const next = JSON.parse(from.pop()); app.model = next; app.lastEditKey = null; fixSelection();
+  const next = JSON.parse(from.pop());
+  // mix, pulse and Evolve rate are session settings: undo never brings back an old mix, and an
+  // Undo while Evolve runs turns it off (otherwise the next step would change the machine again)
+  next.mute = prev.mute; next.solo = prev.solo; next.pulse = prev.pulse; next.evolve = 0;
+  if (prev.evolve > 0) toast('Evolve off');
+  app.evo = null; app.model = next; app.lastEditKey = null; fixSelection();
   const before = new Map(prev.parts.map(p => [p.id, p.x + ',' + p.y]));
   const moved = next.parts.filter(p => before.get(p.id) !== p.x + ',' + p.y).map(p => p.id);
   applyModel(false, moved.length ? phaseHints(next, moved) : []);
@@ -2442,7 +2455,7 @@ function renderMachineInspector(host) {
   const comp = app.comp;
   if (comp) {
     const opts = [['auto', 'Auto']].concat(comp.eng.sources.map((x, i) => [x.key, comp.geo.meta[i].label]).filter(([k]) => /^(pin|cam|esc|rat|mesh):/.test(k)));
-    selField(host, 'Pulse', app.model.pulse || 'auto', opts, v => { app.model.pulse = v; app.dirty = true; app.autosaveDirty = true; updateTempoChip(); renderInspector(); return true; });
+    selField(host, 'Pulse', app.model.pulse || 'auto', opts, v => { app.model.pulse = v; app.autoPulse = null; app.dirty = true; app.autosaveDirty = true; updateTempoChip(); return true; });
     const pk = currentPulse();
     if (pk) tempoField(host, pk, 'Tempo BPM');
     roField(host, 'Trains', String(comp.geo.groups.length));
@@ -2587,8 +2600,8 @@ function setTempo(key, bpm) {
   if (!(bpm > 0)) return false;
   const plan = tempoPlan(app.model, app.comp, key); if (plan.kind === 'none') { toast(plan.reason, true); return false; }
   const m = cloneModel(app.model), r = plan.apply(m, bpm);
-  app.inspectorEdit = !r.clamped; commit(m, [], null);
-  if (r.clamped) { toast('Out of range: the closest reachable tempo is ' + r.bpm.toFixed(1) + ' BPM', true); renderInspector(); return false; }
+  app.inspectorEdit = true; commit(m, [], 'tempo:' + key);   // a slider drag is one undo entry
+  if (r.clamped) { toast('Out of range: the closest reachable tempo is ' + r.bpm.toFixed(1) + ' BPM', true); return false; }
   toast('Tempo ' + r.bpm.toFixed(1) + ' BPM'); return true;
 }
 function partPulseKeys(p) {
@@ -2604,7 +2617,16 @@ function tempoField(host, key, label) {
   if (plan.kind === 'none') { roField(host, label, plan.reason, 'dim'); return; }
   numField(host, label, Math.round(plan.bpm * 10) / 10, 1, 3000, 0.1, v => setTempo(key, v));
 }
-function currentPulse() { return app.comp ? choosePulse(app.comp, app.model, app.live.rate) : null; }
+function currentPulse() {
+  if (!app.comp) return null;
+  // keep the auto choice while it still sounds, so a grab or stall does not swap the pulse
+  const prev = app.autoPulse, now = engineTime();
+  if (app.model.pulse === 'auto' && prev && app.comp.eng.sources.some(x => x.key === prev) && !app.comp.eng.sources.some(x => x.kind === 'esc' && x.key !== prev)
+      && app.tl.some(e => e.key === prev && now - e.t < 3)) return prev;
+  const k = choosePulse(app.comp, app.model, app.live.rate);
+  if (app.model.pulse === 'auto') app.autoPulse = k;
+  return k;
+}
 function updateTempoChip() {
   const key = currentPulse(), chip = $('tempo');
   const bpm = key ? measureTempo(key, app.tl, engineTime(), app.live.rate.get(key) || 0) : null;
@@ -2627,9 +2649,13 @@ function toggleMix(key, which) {
 }
 function clearMix() { app.model.mute = []; app.model.solo = []; sendMix(); app.dirty = true; app.autosaveDirty = true; announceRow(); }
 function announceRow() {
-  const rows = app.comp ? app.comp.geo.meta : [], m = rows[app.tlCursor];
+  const rows = app.comp ? app.comp.geo.meta : [];
+  app.tlCursor = clamp(app.tlCursor, 0, Math.max(0, rows.length - 1));
+  const m = rows[app.tlCursor];
   const st = m ? (app.model.solo.includes(m.key) ? ', soloed' : '') + (app.model.mute.includes(m.key) ? ', muted' : '') : '';
-  tlc.setAttribute('aria-label', 'Timeline. Up and Down choose a row, M mutes, S solos, 0 clears. ' + (m ? 'Row ' + (app.tlCursor + 1) + ': ' + m.label + st : 'No rows'));
+  const msg = m ? 'Row ' + (app.tlCursor + 1) + ': ' + m.label + st : 'No rows';
+  tlc.setAttribute('aria-label', 'Timeline. Up and Down choose a row, M mutes, S solos, 0 clears. ' + msg);
+  $('tlStatus').textContent = msg;
 }
 tlc.tabIndex = 0;
 tlc.addEventListener('pointerdown', e => {
@@ -2643,6 +2669,7 @@ tlc.addEventListener('pointerdown', e => {
 });
 tlc.addEventListener('keydown', e => {
   const rows = app.comp ? app.comp.geo.meta : []; if (!rows.length) return;
+  app.tlCursor = clamp(app.tlCursor, 0, rows.length - 1);
   let used = true;
   if (e.key === 'ArrowDown') app.tlCursor = Math.min(rows.length - 1, app.tlCursor + 1);
   else if (e.key === 'ArrowUp') app.tlCursor = Math.max(0, app.tlCursor - 1);
@@ -2705,6 +2732,7 @@ function sendMidiNotes(events, comp) {
     try { M.out.send([0x90 | n.ch, n.note, n.vel], ts); M.out.send([0x80 | n.ch, n.note, 0], ts + 60); } catch (err) { /* port went away */ }
   }
 }
+window.addEventListener('pagehide', () => midiPanic());
 function midiPanic() {
   const o = app.midi.out; if (!o) return;
   try { for (let ch = 0; ch < 16; ch++) { o.send([0xb0 | ch, 123, 0]); o.send([0xb0 | ch, 120, 0]); } } catch (err) { /* ignore */ }
@@ -2758,7 +2786,7 @@ const EVOLVERS = {
     (p, rng) => { const v = pick(rng, MAT_NAMES.filter(x => x !== p.material)); p.material = v; return p.shape + ' ' + p.id + ' now ' + v; },
   ],
   gear: [
-    (p, rng) => { const v = p.pins > 0 ? clamp(p.pins + (rng() < 0.5 ? -1 : 1), 0, 4) : 1; if (v === p.pins) return null; p.pins = v; return 'gear ' + p.id + ' ' + v + (v === 1 ? ' pin' : ' pins'); },
+    (p, rng) => { const v = p.pins > 0 ? p.pins + (rng() < 0.5 ? -1 : 1) : 1; if (v < 0 || v > Math.max(4, p.pins)) return null; p.pins = v; return 'gear ' + p.id + ' ' + v + (v === 1 ? ' pin' : ' pins'); },
     (p, rng) => { const v = pick(rng, MAT_NAMES.filter(x => x !== p.material)); p.material = v; return 'gear ' + p.id + ' now ' + v; },
   ],
   motor: [
