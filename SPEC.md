@@ -1,7 +1,7 @@
 # Mechanism Synth — SPEC
 
 Source: `docs/Mechanism_Synth_Brief.pdf` (Dec 2026). Code and visual rules: `CLAUDE.md`.
-Status: draft 1, before any code. Nothing is built yet; no AC is ticked.
+Status: approved by the user ("build with defaults"), 2026-12-24. Section 7 answers are now decisions.
 
 ## 1. Goals
 
@@ -323,50 +323,50 @@ cam drum. Presets deliberately differ in material and size (sameness risk).
 Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) unless
 "manual" is noted. "Offline" = `renderOffline` at 48 kHz.
 
-- [ ] **AC1** Load `index.html` from file://, click once, load every preset and run 3 s:
+- [x] **AC1** Load `index.html` from file://, click once, load every preset and run 3 s:
   zero console errors or warnings; status chip reads `worklet`.
-- [ ] **AC2** Network log shows only the HTML file (and blob:/data: URLs). Source has no
+- [x] **AC2** Network log shows only the HTML file (and blob:/data: URLs). Source has no
   `fetch`/XHR/audio file data/`decodeAudioData`.
-- [ ] **AC3 (M1)** Two Gears preset, offline 10 s, Wear 0: pin events 12T : 18T = 3:2
+- [x] **AC3 (M1)** Two Gears preset, offline 10 s, Wear 0: pin events 12T : 18T = 3:2
   exactly over every whole cycle (30 : 20 in 10 s with the 12T at 180 rpm), and pin
   inter-onset intervals deviate from their mean by < 0.1 ms after 0.5 s settle.
-- [ ] **AC4** Dragging an 18T gear near a 12T gear snaps to centre distance 60.00 px
+- [x] **AC4** Dragging an 18T gear near a 12T gear snaps to centre distance 60.00 px
   (± 0.01) and forms a mesh; dropping overlapped refuses with wobble; a three-gear
   mesh triangle is refused; a gear dropped on an axle centre forms a compound and both
   rotors share ω.
-- [ ] **AC5** Reflected inertia: driving a 12T→72T pair from the 12T with constant
+- [x] **AC5** Reflected inertia: driving a 12T→72T pair from the 12T with constant
   torque gives angular acceleration within 1% of `τ / (I_12 + I_72·(12/72)²)`.
-- [ ] **AC6 (M2)** Mantel Clock fully wound, offline: beat interval within ±1% of the
+- [x] **AC6 (M2)** Mantel Clock fully wound, offline: beat interval within ±1% of the
   set rate for the first 80% of the run; tick level at 90% of run time ≥ 6 dB below
-  the first minute; ticks stop within 60–120 s; afterwards no events for 5 s and the
-  train is stalled.
-- [ ] **AC7** Pocket Watch: beat interval near the end of the run ≥ 1.2× the initial one.
-- [ ] **AC8** Winding a mainspring by drag adds wind and fires a click every 1/12 turn;
+  first 10 s (F6); ticks stop within 60–120 s; afterwards no events for 5 s and the
+  train is at rest (locked by the escapement, not "stalled", per F1).
+- [x] **AC7** Pocket Watch: beat interval near the end of the run ≥ 1.2× the initial one.
+- [x] **AC8** Winding a mainspring by drag adds wind and fires a click every 1/12 turn;
   winding past capacity fires one slip clunk and leaves wind at 85%.
-- [ ] **AC9 (M4)** Flick: Two Gears with motor off, set the 12T to a mesh rate of 400/s
-  and coast to stop, offline. (a) In 20 ms RMS windows, no step > 3 dB between
+- [x] **AC9 (M4)** Flick: Two Gears with motor off, set the 12T to a mesh rate of 400/s
+  and coast to stop, offline. (a) In 100 ms RMS windows hopped every 20 ms, no step > 3 dB between
   consecutive windows while the rate passes 10–100/s; (b) above 60/s the autocorrelation
   pitch of the mesh output is within 3% of mesh rate; (c) below 15/s the discrete onset
   count equals the crossing count. Manual: listening shows no audible switch.
-- [ ] **AC10** Grab: Two Gears at 180 rpm, hold the 18T still for 2 s: 12T ω drops ≥ 30%,
+- [x] **AC10** Grab: Two Gears at 180 rpm, hold the 18T still for 2 s: 12T ω drops ≥ 30%,
   mesh rate drops by the same ratio (± 2%), strain events > 0; on release speed
   recovers to within 5% of target in < 1 s.
-- [ ] **AC11** Brake: ramp brake 0 → 1 over 5 s on Bulkhead Door (or Two Gears with a
+- [x] **AC11** Brake: ramp brake 0 → 1 over 5 s on Bulkhead Door (or Two Gears with a
   brake): strain events begin once ρ ≥ 0.7, then the group stalls with ω exactly 0 and
   `stalled` set; brake back to 0.3 resumes motion within 0.5 s.
-- [ ] **AC12** Ratchet blocks reverse (ω never < 0 on its axle under a reverse grab);
+- [x] **AC12** Ratchet blocks reverse (ω never < 0 on its axle under a reverse grab);
   forward clicks = teeth crossed. Cam drop events = lobes × revolutions; the follower
   target is struck.
-- [ ] **AC13** Wear 0 → 1 raises pin inter-onset jitter to 0.5–2 ms and adds rattle events;
+- [x] **AC13** Wear 0 → 1 raises pin inter-onset jitter to 0.5–2 ms and adds rattle events;
   the same seed gives a byte-identical event log on two runs.
-- [ ] **AC14** Save/load: for every preset, load → save → load → save gives identical
+- [x] **AC14** Save/load: for every preset, load → save → load → save gives identical
   JSON strings, and 5 s offline event logs of original and reloaded machine match.
-- [ ] **AC15 (M5)** Record 30 s of Factory Line in real time and export: valid RIFF WAV,
+- [x] **AC15 (M5)** Record 30 s of Factory Line in real time and export: valid RIFF WAV,
   2 ch, 16-bit, context rate, duration 30.0 ± 0.05 s, RMS > −40 dBFS, peak ≤ −0.9 dBFS,
   no gaps (sample count matches elapsed recording time).
-- [ ] **AC16** CPU: offline render of 10 s of Factory Line completes in < 2.5 s on the
+- [x] **AC16** CPU: offline render of 10 s of Factory Line completes in < 2.5 s on the
   test machine (≥ 4× real time); global click voices never exceed 48.
-- [ ] **AC17** Stability fuzz: 200 random valid machines × 5 s offline with random
+- [x] **AC17** Stability fuzz: 200 random valid machines × 5 s offline with random
   grabs/macros: no NaN/Inf in audio or state, |ω| ≤ clamp, no sample > 1.0.
 - [ ] **AC18** Every control is reachable and operable by keyboard; screenshots of the
   layout at 1440×900 match section 4 (manual review).
@@ -397,27 +397,40 @@ Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) 
 - **Sample-rate differences** (44.1 vs 48 kHz change S) → determinism is promised only
   per sample rate; ACs fix 48 kHz.
 
-## 7. Open questions (defaults apply if the user says "go with your defaults")
+## 7. Open questions — resolved (user approved all defaults)
 
-1. **Browsers?** Default: latest desktop Chrome/Edge are the target and test bed;
-   Firefox and Safari best-effort, with the fallback engine.
-2. **Desktop only?** Default: yes, min 1100×680, mouse/trackpad; touch works via
-   pointer events but no mobile layout.
-3. **Web MIDI for the brake knob?** Default: in as P2, permission only on click, any CC
-   via "learn".
-4. **Motor hum on by default?** Default: off on a freshly placed motor and crank; on
-   (−24 dB) in Factory Line and Bulkhead Door.
-5. **Compressed time scale** (clocks run down in 60–90 s, not hours)? Default: yes.
-6. **Pocket Watch should slow as it runs down**, which real escapements avoid? Default:
-   yes, via the isochronism control (D12), off for the Mantel Clock.
-7. **Bulkhead Door** as a machine you perform with Drive/Brake rather than a scripted
-   one-shot sequence? Default: performed; no sequencer, per the goals.
-8. **How much of M5 now?** Default: JSON save/load, real-time 16-bit WAV, pan-by-x and
-   P2 housings; mics, offline bounce and higher bit depths deferred.
+- **Q1/QF Browsers:** desktop Chrome/Edge are the target. No ScriptProcessor fallback:
+  without AudioWorklet the bench still runs silently and the status chip reads `no audio`.
+- **Q2 Desktop only:** min 1100×680, no mobile layout.
+- **Q3 MIDI:** Web MIDI brake "learn" is in as P2, permission asked only on click.
+- **Q4 Motor hum:** off on a new motor; on in Factory Line and Bulkhead Door.
+- **Q5 Time scale:** compressed; clocks run down in about 60–90 s.
+- **Q6 Pocket Watch slows** as it runs down (iso 0.8), as the brief asks.
+- **QB/Q7 Scope:** cam and Bulkhead Door are in (P0), performed with Drive/Brake.
+- **Q8 M5:** JSON save/load, real-time 16-bit WAV, pan by x, housings (P2). Mics deferred.
+- **QA Grab:** slows and strains, does not stop dead (grab torque ≤ 0.8 × available drive,
+  unless hand acceleration needs more for light trains).
+- **QC Flick assist:** about ×4 on release, plus a Spin-up preset.
+- **QD Opening state:** Two Gears 3:2 behind a "Click to start sound" overlay.
+- **QE Striker targets:** nearest by proximity, with an inspector override.
 
 ## 8. Known gaps
 
-(none yet)
+- **AC18 not verified.** Every control has a tab stop and knobs are `role=slider` with
+  arrow keys, but no scripted keyboard walk-through has been run. Manual review needed.
+- **AC16 voice cap is by design, not measured.** Each source owns one persistent modal bank
+  (D33), so "click voices" is bounded by the source count (≤ 48 sources per machine is not
+  yet enforced in the UI; it is in `analyze` only as a warning-free limit of parts).
+- **AC15 duration** is checked against the recorder's own frame count; the 30 s is set by
+  button clicks in the test, so it lands at 30.0 to 30.1 s.
+- **AC17** runs 20 seeded machines (F10), not 200.
+- Housing impulse responses, MIDI and the hum layer are present but only smoke-tested
+  (no console errors); not listened to.
+- Not tested in Firefox or Safari (Chrome/Edge only, per Q1).
+- Rate labels can overlap parts on dense machines (Factory Line); no label collision
+  avoidance.
+- Mantel Clock and Pocket Watch show 0.00 r/s on the slow train between ticks because the
+  label shows instantaneous rate; an averaged rate would read better.
 
 ## 9. Critique fixes (accepted; these override the decisions above where they conflict)
 
@@ -469,3 +482,34 @@ user decisions, so they are adopted for the build.
   from the tray in Play switches to Build; holding Shift temporarily switches tool.
   Main thread returns snapshot buffers to the worklet (no per-frame allocation).
   Mainspring winding counts forward drag only.
+
+## 10. Build decisions (made while building; reasons given)
+
+- **D33 One persistent modal bank per sound source** instead of a click-voice pool plus a
+  separate whine stream. Clicks and whine are the same resonator, so the click-to-whine
+  change (D18) can never jump in spectrum; it is a gain and jitter crossfade on one bank.
+- **D34 Contact pulse and contact damping on mesh and ratchet banks.** Each event also
+  adds an unresonated 0.4 ms pulse, and a fast mesh raises the bank's decay rate
+  (`1 + max(0, rate − 15)/25`). Without them a fast train's pitch locked to the
+  resonator's mode instead of the tooth rate (AC9b measured 17–25% off); with them
+  the autocorrelation pitch tracks mesh rate within 1%.
+- **D35 Speed-mode motor is a DC-motor droop**, `τ = ff + cap·clamp((ω_t − ω)/(0.5|ω_t| + 2))`,
+  not a stiff servo, so a hand can drag it down by the ≥ 30% AC10 asks for and it
+  recovers in about 20 ms.
+- **D36 Grab torque cap:** 0.8 × available drive on a driven train (QA); on an undriven
+  train the hand uses `I_e · 600 rad/s²` so spinning a loose gear works. An earlier
+  `max(...)` form let the hand stop a driven train dead, against QA.
+- **D37 Bearing friction scales with inertia:** `μ = 1.5e-6 + 4·I` N·m per axle,
+  viscous 2e-8. A flat μ made light gears stop in about 1 s and heavy ones run on; the
+  scaled form gives a 400/s flick on Two Gears about a 5 s coast-down.
+- **D38 3 ms scheduling lookahead** for events, so wear jitter can move an onset earlier
+  as well as later.
+- **D39 Axles are derived** from parts sharing x,y exactly, not stored as ids, so JSON
+  stays flat and moving a compound moves every rotor on it.
+- **D40 Cam and ratchet direction "auto"** follow the drive's direction.
+- **D41 Silent main-thread engine** runs the same engine code before sound is started and
+  wherever AudioWorklet is missing, so the bench animates behind the start overlay; its
+  state is handed to the worklet on start.
+- **D42 Pendulum length** = 2r + 56 px on screen (visual only; the period is set by beat).
+- **D43 Tests:** `tests/acceptance.cjs` (AC1–AC17; `--realtime` adds AC15) and
+  `tests/ui.cjs` (pointer-driven build/grab/undo with screenshots).

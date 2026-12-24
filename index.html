@@ -1,0 +1,2617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mechanism Synth</title>
+<style>
+:root {
+  --bg:#1d1a16; --panel:#26221c; --panel-2:#2f2a22; --line:#3b352b;
+  --ink:#ece4d6; --ink-dim:#a39886; --brass:#b8862f; --brass-hi:#e0b25a;
+  --steel:#9aa3ab; --iron:#5d5a55; --wood:#8a5a33; --plastic:#c9584a;
+  --flash:#fff1c2; --danger:#d9573f;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+  font: 13px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+.mono, input[type=number], .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+#app { display:grid; height:100vh; min-width:1100px; min-height:680px;
+  grid-template-rows: 38px minmax(0,1fr) 184px; grid-template-columns: 200px minmax(0,1fr) 264px; }
+header { grid-column:1/4; display:flex; align-items:center; gap:6px; padding:0 10px;
+  background:var(--panel); border-bottom:1px solid var(--line); }
+header h1 { font-size:14px; margin:0 10px 0 0; letter-spacing:.04em; color:var(--brass-hi); font-weight:600; white-space:nowrap; }
+header .sep { width:1px; height:20px; background:var(--line); margin:0 4px; }
+header .grow { flex:1; }
+button, select, .btn { font: inherit; font-size:12px; color:var(--ink); background:var(--panel-2);
+  border:1px solid var(--line); border-radius:4px; padding:4px 9px; cursor:pointer; }
+button:hover, select:hover { border-color: var(--brass); }
+button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible, canvas:focus-visible {
+  outline:2px solid var(--brass-hi); outline-offset:1px; }
+button:disabled { opacity:.45; cursor:default; border-color:var(--line); }
+button.on { background:var(--brass); color:#1d1a16; border-color:var(--brass-hi); }
+.seg { display:inline-flex; }
+.seg button { border-radius:0; }
+.seg button:first-child { border-radius:4px 0 0 4px; }
+.seg button:last-child { border-radius:0 4px 4px 0; border-left:0; }
+#status { font-family:var(--mono); font-size:11px; padding:3px 8px; border-radius:10px; border:1px solid var(--line); color:var(--ink-dim); white-space:nowrap; }
+#status.ok { color:var(--brass-hi); border-color:var(--brass); }
+#status.bad { color:var(--danger); border-color:var(--danger); }
+#rec.on { background:var(--danger); border-color:var(--danger); color:#fff; }
+
+aside { background:var(--panel); overflow:auto; }
+#tray { grid-row:2; grid-column:1; border-right:1px solid var(--line); padding:8px; }
+#inspector { grid-row:2; grid-column:3; border-left:1px solid var(--line); padding:10px 12px; }
+aside h2 { font-size:11px; text-transform:uppercase; letter-spacing:.09em; color:var(--ink-dim); margin:6px 0 8px; font-weight:600; }
+.tray-grid { display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
+.tray-item { display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 2px 5px;
+  touch-action:none; user-select:none; }
+.tray-item svg { width:34px; height:34px; display:block; }
+.tray-item span { font-size:11px; color:var(--ink-dim); }
+.tray-item:hover span { color:var(--ink); }
+.preset-list { display:flex; flex-direction:column; gap:4px; }
+.preset-list button { text-align:left; }
+.preset-list button small { display:block; color:var(--ink-dim); font-size:11px; }
+.hint { font-size:11px; color:var(--ink-dim); line-height:1.45; }
+.hint kbd { font-family:var(--mono); font-size:10px; border:1px solid var(--line); border-radius:3px; padding:0 3px; color:var(--ink); }
+
+#benchWrap { grid-row:2; grid-column:2; position:relative; overflow:hidden; }
+#bench { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+#toast { position:absolute; left:12px; bottom:10px; font-size:12px; padding:4px 10px; border-radius:4px;
+  background:rgba(29,26,22,.85); border:1px solid var(--line); color:var(--ink-dim); pointer-events:none; max-width:70%; }
+#toast.bad { color:var(--danger); border-color:var(--danger); }
+#zoomInfo { position:absolute; right:10px; bottom:10px; font-size:11px; color:var(--ink-dim); pointer-events:none; }
+
+footer { grid-row:3; grid-column:1/4; display:grid; grid-template-columns: minmax(0,1fr) auto;
+  background:var(--panel); border-top:1px solid var(--line); }
+#tlWrap { position:relative; border-right:1px solid var(--line); }
+#timeline { position:absolute; inset:0; width:100%; height:100%; display:block; }
+#macros { display:flex; align-items:center; gap:14px; padding:8px 14px; }
+.knob { display:flex; flex-direction:column; align-items:center; gap:2px; width:62px; touch-action:none; user-select:none; cursor:ns-resize; border-radius:6px; padding:2px; }
+.knob svg { width:52px; height:52px; display:block; }
+.knob .kl { font-size:11px; color:var(--ink-dim); }
+.knob .kv { font-size:11px; font-family:var(--mono); }
+.knob.disabled { opacity:.45; }
+#meterBox { display:flex; flex-direction:column; align-items:center; gap:3px; }
+#meter { width:46px; height:130px; display:block; }
+.recBox { display:flex; flex-direction:column; gap:6px; align-items:stretch; width:112px; }
+#recTime { font-family:var(--mono); font-size:13px; text-align:center; color:var(--ink-dim); }
+
+.ins-head { display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-bottom:6px; }
+.ins-head h3 { margin:0; font-size:14px; color:var(--brass-hi); font-weight:600; }
+.ins-head .pid { font-family:var(--mono); color:var(--ink-dim); font-size:11px; }
+.chips { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0 10px; }
+.chips button { font-size:11px; padding:2px 7px; }
+.field { display:grid; grid-template-columns: 80px minmax(0,1fr) 62px; gap:6px; align-items:center; margin:5px 0; }
+.field label { font-size:12px; color:var(--ink-dim); }
+.field input[type=range] { width:100%; accent-color: var(--brass); }
+.field input[type=number] { width:100%; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:3px; padding:2px 4px; font-size:12px; }
+.field select { width:100%; grid-column: 2 / 4; padding:2px 4px; }
+.field .ro { grid-column: 2 / 4; font-family:var(--mono); font-size:12px; }
+.field.flash input, .field.flash select { border-color:var(--danger); animation: shake .3s; }
+.field .wide { grid-column: 2 / 4; }
+@keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-3px)} 75%{transform:translateX(3px)} }
+.bar { height:8px; background:var(--bg); border:1px solid var(--line); border-radius:4px; overflow:hidden; }
+.bar > div { height:100%; background:var(--brass); }
+.ins-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
+.danger-btn:hover { border-color:var(--danger); color:var(--danger); }
+.section-sep { border:0; border-top:1px solid var(--line); margin:10px 0; }
+
+#overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(15,13,10,.62); z-index:10; }
+#overlay .card { background:var(--panel); border:1px solid var(--brass); border-radius:8px; padding:22px 28px; max-width:440px; text-align:center; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+#overlay h2 { margin:0 0 6px; color:var(--brass-hi); font-size:22px; }
+#overlay p { color:var(--ink-dim); margin:6px 0 14px; }
+#overlay button { font-size:14px; padding:8px 18px; background:var(--brass); color:#1d1a16; border-color:var(--brass-hi); font-weight:600; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>MECHANISM SYNTH</h1>
+    <div class="seg" role="group" aria-label="Pointer tool">
+      <button id="toolBuild" title="Build tool: place and move parts (B)">Build</button>
+      <button id="toolPlay" title="Play tool: grab, flick, wind (P)">Play</button>
+    </div>
+    <button id="runBtn" title="Run / pause the machine (Space)">Pause</button>
+    <div class="sep"></div>
+    <button id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redoBtn" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <div class="sep"></div>
+    <button id="newBtn" title="New empty bench">New</button>
+    <button id="saveBtn" title="Save machine as JSON">Save</button>
+    <button id="loadBtn" title="Load machine JSON (or drop a file on the bench)">Load</button>
+    <input type="file" id="fileIn" accept=".json,application/json" class="sr-only" tabindex="-1">
+    <div class="sep"></div>
+    <label class="hint" for="housing">Housing</label>
+    <select id="housing" title="Body resonance around the machine">
+      <option value="open">Open bench</option><option value="wood">Wooden case</option>
+      <option value="steel">Steel cabinet</option><option value="glass">Glass dome</option>
+    </select>
+    <button id="midiBtn" title="Map a MIDI CC to the brake macro">MIDI</button>
+    <div class="grow"></div>
+    <span id="status" title="Audio engine status">engine: off</span>
+  </header>
+
+  <aside id="tray" aria-label="Parts and presets">
+    <h2>Parts</h2>
+    <div class="tray-grid" id="trayGrid"></div>
+    <h2 style="margin-top:14px">Presets</h2>
+    <div class="preset-list" id="presetList"></div>
+    <h2 style="margin-top:14px">Controls</h2>
+    <div class="hint" id="helpText"></div>
+  </aside>
+
+  <div id="benchWrap">
+    <canvas id="bench" tabindex="0" aria-label="Workbench"></canvas>
+    <div id="toast"></div>
+    <div id="zoomInfo" class="mono"></div>
+  </div>
+
+  <aside id="inspector" aria-label="Inspector"></aside>
+
+  <footer>
+    <div id="tlWrap"><canvas id="timeline" aria-label="Event timeline"></canvas></div>
+    <div id="macros">
+      <div id="knobBrake"></div><div id="knobDrive"></div><div id="knobWear"></div>
+      <div id="meterBox"><canvas id="meter" aria-label="Master meter"></canvas></div>
+      <div class="recBox">
+        <button id="rec" title="Record the output (R)">Record</button>
+        <div id="recTime">0:00.0</div>
+        <button id="exportBtn" disabled title="Export the last recording as a WAV file">Export WAV</button>
+      </div>
+    </div>
+  </footer>
+</div>
+<div id="overlay">
+  <div class="card">
+    <h2>Mechanism Synth</h2>
+    <p>A clockwork workshop that plays itself. Two gears are already turning on the bench.</p>
+    <button id="startBtn">Click to start sound</button>
+    <p class="hint" style="margin-top:14px">Play: drag a gear to grab it, flick to spin it. Build: drag parts from the tray. <kbd>B</kbd> build, <kbd>P</kbd> play.</p>
+  </div>
+</div>
+<script>
+'use strict';
+/* =====================================================================
+   PHYSICS + AUDIO ENGINE
+   One self-contained factory. The AudioWorklet module is built from
+   ENGINE_FACTORY.toString(), and the main thread calls it directly for
+   offline rendering and silent fallback, so every path runs the same code.
+   Nothing in here may reference outer scope.
+   ===================================================================== */
+function ENGINE_FACTORY() {
+  'use strict';
+  const TAU = Math.PI * 2;
+  const LOG18 = Math.log(18), LOG35 = Math.log(35);
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function hashStr(s, seed) {
+    let h = (2166136261 ^ (seed | 0)) >>> 0;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+  function smoothstep(e0, e1, x) { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
+
+  /* ---------- Modal resonator bank ----------
+     Each mode is a decaying complex phasor s <- s * r e^{i w}. An impulse at a
+     fractional time f before the current sample is injected pre-rotated by
+     r^f e^{i w f}, so event timing is exact below one sample. The output is the
+     imaginary part, so a fresh hit starts at zero (no DC step). One persistent
+     bank per sound source: discrete clicks and the high-rate whine are the same
+     linear system, which is what makes the click-to-whine sweep seamless. */
+  class Bank {
+    constructor(spec, sr) {
+      this.key = spec.key;
+      const nyq = 0.45 * sr, idx = [];
+      for (let i = 0; i < spec.f.length; i++) if (spec.f[i] > 20 && spec.f[i] < nyq) idx.push(i);
+      const n = idx.length; this.n = n;
+      this.cr = new Float64Array(n); this.ci = new Float64Array(n);
+      this.re = new Float64Array(n); this.im = new Float64Array(n);
+      this.om = new Float64Array(n); this.lnr = new Float64Array(n); this.lnr0 = new Float64Array(n); this.damp = 1;
+      this.w = new Float64Array(n); this.lr = new Float64Array(n);
+      this.vr = new Float64Array(n); this.nin = new Float64Array(n);
+      const rng = mulberry32(hashStr(spec.key, 7));
+      let ws = 0;
+      for (let j = 0; j < n; j++) {
+        const i = idx[j], f = spec.f[i], t60 = Math.max(0.004, spec.t[i]);
+        const lnr = -6.907755 / (t60 * sr), r = Math.exp(lnr), om = TAU * f / sr;
+        this.lnr[j] = lnr; this.lnr0[j] = lnr; this.om[j] = om;
+        this.cr[j] = r * Math.cos(om); this.ci[j] = r * Math.sin(om);
+        this.w[j] = spec.w[i]; ws += spec.w[i];
+        this.lr[j] = Math.log2(f / spec.f0);
+        this.vr[j] = rng() * 2 - 1;
+        this.nin[j] = (1 - r) * 30;          // noise drive scaled by bandwidth
+      }
+      if (ws > 0) for (let j = 0; j < n; j++) this.w[j] /= ws;
+      const pan = clamp(spec.pan || 0, -1, 1), ang = (pan + 1) * Math.PI / 4;
+      this.gl = Math.cos(ang) * spec.gain; this.gr = Math.sin(ang) * spec.gain;
+      this.bright = spec.bright;
+      this.lpa = Math.exp(-TAU * (1500 + 12000 * spec.bright) / sr);
+      this.envD = Math.exp(-1 / ((spec.envTau || 0.0005) * sr));
+      this.dry = spec.dry == null ? 0.2 : spec.dry;
+      this.q = []; this.qh = 0;
+      this.env = 0; this.cont = 0; this.contT = 0;
+      this.contA = 1 - Math.exp(-1 / (0.02 * sr));
+      this.lp = 0; this.awake = false;
+      this.nrng = mulberry32(hashStr(spec.key, 99));
+      // the contact pulse itself (unresonated, ~0.4 ms): carries the low harmonics, so a fast
+      // train's buzz has its fundamental at the event rate (D18)
+      this.pg = spec.pulse == null ? 0.25 : spec.pulse; this.pd = Math.exp(-1 / (0.0004 * sr)); this.py = 0;
+    }
+    /* Contact damping: teeth in near-continuous contact damp the ring (m multiplies decay rate). */
+    setDamp(m) {
+      if (Math.abs(m - this.damp) < 0.02 * this.damp) return;
+      this.damp = m;
+      for (let j = 0; j < this.n; j++) {
+        const lnr = this.lnr0[j] * m, r = Math.exp(lnr);
+        this.lnr[j] = lnr; this.cr[j] = r * Math.cos(this.om[j]); this.ci[j] = r * Math.sin(this.om[j]);
+      }
+    }
+    push(t, a, tilt, tone, noise) {
+      if (!(a > 1e-6)) return;
+      const q = this.q;
+      if (q.length - this.qh > 256) return;          // voice cap per source
+      const e = { t, a, tilt, tone, noise };
+      let i = q.length; q.push(e);
+      while (i > this.qh && q[i - 1].t > t) { q[i] = q[i - 1]; i--; }
+      q[i] = e;
+      this.awake = true;
+    }
+    copyFrom(o) {
+      if (o.n === this.n) { this.re.set(o.re); this.im.set(o.im); this.awake = o.awake; }
+      this.env = o.env; this.cont = o.cont; this.lp = o.lp; this.py = o.py;
+      for (let i = o.qh; i < o.q.length; i++) this.q.push(o.q[i]);
+      if (this.q.length) this.awake = true;
+    }
+    excite(e, f) {
+      const n = this.n;
+      for (let j = 0; j < n; j++) {
+        // brightness tilt (f/f0)^-tilt and per-hit tone variation on the mode weights
+        const a = e.a * this.w[j] * Math.pow(2, -e.tilt * this.lr[j]) * (1 + e.tone * this.vr[j]);
+        if (f > 1e-9) {
+          const rf = Math.exp(this.lnr[j] * f), ph = this.om[j] * f;
+          this.re[j] += a * rf * Math.cos(ph); this.im[j] += a * rf * Math.sin(ph);
+        } else this.re[j] += a;
+      }
+      this.env += e.a * e.noise;
+      this.py += e.a * this.pg * Math.pow(this.pd, f);
+    }
+    render(t0, n, L, R, off) {
+      if (!this.awake && this.contT < 1e-7 && this.cont < 1e-7) return;
+      const q = this.q, N = this.n, re = this.re, im = this.im, cr = this.cr, ci = this.ci, nin = this.nin, w = this.w;
+      const lpa = this.lpa, envD = this.envD, contT = this.contT, contA = this.contA, gl = this.gl, gr = this.gr, dry = this.dry;
+      let env = this.env, cont = this.cont, lp = this.lp, py = this.py;
+      const pd = this.pd;
+      for (let i = 0; i < n; i++) {
+        const abs = t0 + i;
+        while (this.qh < q.length && q[this.qh].t <= abs) {
+          const e = q[this.qh++]; this.env = env; this.py = py; this.excite(e, abs - e.t); env = this.env; py = this.py;
+        }
+        cont += (contT - cont) * contA;
+        const ne = env + cont;
+        let y = 0;
+        if (ne > 1e-7) {
+          lp = lpa * lp + (1 - lpa) * (this.nrng() * 2 - 1);
+          const nz = lp * ne; env *= envD;
+          for (let j = 0; j < N; j++) {
+            const x = re[j], z = im[j];
+            re[j] = x * cr[j] - z * ci[j] + nz * nin[j] * w[j] * N;
+            im[j] = x * ci[j] + z * cr[j]; y += im[j];
+          }
+          y += nz * dry;
+        } else {
+          env = 0;
+          for (let j = 0; j < N; j++) {
+            const x = re[j], z = im[j];
+            re[j] = x * cr[j] - z * ci[j]; im[j] = x * ci[j] + z * cr[j]; y += im[j];
+          }
+        }
+        y += py; py *= pd;
+        L[off + i] += y * gl; R[off + i] += y * gr;
+      }
+      if (py < 1e-9) py = 0;
+      this.env = env; this.cont = cont; this.lp = lp; this.py = py;
+      if (this.qh > 64 && this.qh === q.length) { q.length = 0; this.qh = 0; }
+      if (this.qh >= q.length && env < 1e-7 && cont < 1e-7 && contT < 1e-7 && py === 0) {
+        let en = 0; for (let j = 0; j < N; j++) en += re[j] * re[j] + im[j] * im[j];
+        if (en < 1e-12) { re.fill(0); im.fill(0); this.awake = false; q.length = 0; this.qh = 0; }
+      }
+    }
+  }
+
+  /* ---------- Motor hum: rotation harmonics + mains + a little noise ---------- */
+  class Hum {
+    constructor(spec, sr) {
+      this.axle = spec.axle; this.level = spec.level; this.sr = sr;
+      this.p1 = 0; this.p2 = 0; this.p3 = 0; this.amp = 0; this.target = 0; this.f = 0; this.lp = 0;
+      const ang = (clamp(spec.pan || 0, -1, 1) + 1) * Math.PI / 4;
+      this.gl = Math.cos(ang); this.gr = Math.sin(ang);
+      this.a = 1 - Math.exp(-1 / (0.03 * sr));
+      this.rng = mulberry32(hashStr('hum' + spec.axle, 3));
+    }
+    render(n, L, R, off) {
+      if (this.target < 1e-6 && this.amp < 1e-6) return;
+      const sr = this.sr, f1 = 6 * this.f / sr, f2 = 12 * this.f / sr, f3 = 100 / sr;
+      for (let i = 0; i < n; i++) {
+        this.amp += (this.target - this.amp) * this.a;
+        this.p1 += f1; this.p2 += f2; this.p3 += f3;
+        if (this.p1 > 1) this.p1 -= Math.floor(this.p1);
+        if (this.p2 > 1) this.p2 -= Math.floor(this.p2);
+        if (this.p3 > 1) this.p3 -= 1;
+        this.lp += 0.05 * ((this.rng() * 2 - 1) - this.lp);
+        const y = this.amp * (0.45 * Math.sin(TAU * this.p1) + 0.25 * Math.sin(TAU * this.p2) + 0.35 * Math.sin(TAU * this.p3) + 0.8 * this.lp);
+        L[off + i] += y * this.gl; R[off + i] += y * this.gr;
+      }
+    }
+  }
+
+  /* ---------- Engine ---------- */
+  class Engine {
+    constructor(sr) {
+      this.sr = sr; this.S = Math.max(1, Math.round(sr / 2000)); this.dt = this.S / sr;  // 2 kHz physics
+      this.sample = 0; this.pos = 0; this.running = true;
+      this.macros = { brake: 0, drive: 1, wear: 0 };
+      this.c = null; this.groups = []; this.axles = []; this.rotors = []; this.sources = [];
+      this.banks = []; this.bankMap = new Map(); this.escs = []; this.cams = []; this.springs = []; this.hums = [];
+      this.grab = null; this.ev = []; this.logAll = false; this.log = [];
+      this.D = Math.round(0.003 * sr);   // scheduling lookahead so timing jitter can go both ways
+      this.fric = 1; this.silent = false; this.nanCount = 0; this.seed = 1;
+    }
+
+    /* Rebuild from a compiled machine, carrying state across by part id. */
+    load(c, reset) {
+      const old = (this.c && !reset) ? this.captureState() : null;
+      const oldBanks = (this.c && !reset) ? this.bankMap : null;
+      const oldGrab = this.grab; this.grab = null;
+      const init = c.init || {};
+      this.c = c; this.fric = c.friction == null ? 1 : c.friction; this.seed = (c.seed | 0) >>> 0;
+      if (c.macros) Object.assign(this.macros, c.macros);
+      this.axles = c.axles.map(a => ({
+        k: a.k, I: a.I, group: a.group, partIds: a.partIds, nat: a.nat,
+        motor: a.motor ? Object.assign({ tau: 0, load: 0 }, a.motor) : null,
+        spring: null, brake: a.brake ? Object.assign({}, a.brake) : null, ratchet: a.ratchet || 0,
+      }));
+      this.groups = c.groups.map((g, gi) => ({
+        idx: gi, key: g.key, axles: g.axles, ax: g.axles.map(i => this.axles[i]), I: g.I, C0: g.C0, b: g.b, maxK: g.maxK,
+        esc: -1, cams: [], ratchets: [], nMotors: 0, theta: 0, omega: 0, stalled: false, s: 0, wSlow: 0, lastT: 0,
+        avail: 0, rho: 0, rng: mulberry32(hashStr('g' + g.key, this.seed)), strainBank: null, clunkBank: null, strainSrc: -1,
+      }));
+      for (const a of this.axles) { const g = this.groups[a.group]; if (a.ratchet) g.ratchets.push(a); if (a.motor) g.nMotors++; }
+
+      this.banks = []; this.bankMap = new Map();
+      for (const spec of c.banks) {
+        const b = new Bank(spec, this.sr);
+        if (oldBanks && oldBanks.has(spec.key)) b.copyFrom(oldBanks.get(spec.key));
+        this.banks.push(b); this.bankMap.set(spec.key, b);
+      }
+      for (const g of this.groups) { g.strainBank = this.bankMap.get('strain:' + g.key) || null; g.clunkBank = this.bankMap.get('clunk:' + g.key) || null; }
+
+      this.rotors = c.rotors.map(r => ({ id: r.id, axle: r.axle, phi: 0 }));
+      const omOf = pid => (old && old.om[pid] !== undefined) ? old.om[pid] : (init.omegas && init.omegas[pid] !== undefined ? init.omegas[pid] : undefined);
+      const angOf = pid => (old && old.ang[pid] !== undefined) ? old.ang[pid] : (init.angles && init.angles[pid] !== undefined ? init.angles[pid] : 0);
+
+      // group speed from reflected momentum of every axle that had a speed (F5)
+      const merges = [];
+      for (const g of this.groups) {
+        let num = 0, den = 0; const known = [];
+        for (const a of g.ax) {
+          let wa;
+          for (const pid of a.partIds) { const v = omOf(pid); if (v !== undefined) { wa = v; break; } }
+          if (wa !== undefined) known.push([a, wa]); else wa = 0;
+          num += a.I * a.k * wa; den += a.I * a.k * a.k;
+        }
+        g.omega = den > 0 ? num / den : 0;
+        if (!isFinite(g.omega)) g.omega = 0;
+        let jump = 0; for (const [a, wa] of known) jump = Math.max(jump, Math.abs(a.k * g.omega - wa));
+        if (old && jump > 5) merges.push([g, Math.min(1, jump / 40)]);
+      }
+      // keep each group's angle continuous (crank arms and hubs must not jump on an edit)
+      for (const g of this.groups) {
+        g.theta = 0;
+        outer: for (const a of g.ax) for (const pid of a.partIds) {
+          const v = old && old.ax[pid] !== undefined ? old.ax[pid] : undefined;
+          if (v !== undefined) { g.theta = v / a.k; break outer; }
+        }
+      }
+      for (const r of this.rotors) { const a = this.axles[r.axle]; r.phi = angOf(r.id) - a.k * this.groups[a.group].theta; }
+      const rIdx = new Map(this.rotors.map((r, i) => [r.id, i]));
+      for (const h of (c.hints || [])) {               // interleave teeth of a newly placed gear
+        const rb = this.rotors[rIdx.get(h.part)], ra = this.rotors[rIdx.get(h.partner)];
+        if (!rb || !ra) continue;
+        const aA = this.axles[ra.axle], aB = this.axles[rb.axle];
+        const thA = aA.k * this.groups[aA.group].theta + ra.phi;
+        const thB = h.betaA + Math.PI + (h.betaA - thA) * h.NA / h.NB - 0.5 * TAU / h.NB;
+        rb.phi = thB - aB.k * this.groups[aB.group].theta;
+      }
+
+      this.springs = c.springs.map(s => {
+        const a = this.axles[s.axle];
+        const w0 = (old && old.wind[s.id] !== undefined) ? old.wind[s.id] : (init.wind && init.wind[s.id] !== undefined ? init.wind[s.id] : s.W);
+        const sp = { id: s.id, axle: s.axle, W: s.W, tfull: s.tfull, dir: s.dir, w: clamp(w0, 0, s.W), clickAcc: 0, bank: this.bankMap.get('wind:' + s.id) || null, src: s.src };
+        a.spring = sp; return sp;
+      });
+
+      this.escs = c.escs.map((e, ei) => {
+        const a = this.axles[e.axle], g = this.groups[a.group];
+        const p = (old && old.pend[e.id]) || (init.pend && init.pend[e.id]) || null;
+        // energy one escape tooth delivers at full drive -> pendulum inertia that gives A_full (F1)
+        let availFull = 0;
+        for (const ax of g.ax) {
+          if (ax.motor) availFull += Math.abs(ax.k) * (ax.motor.mode === 'torque' ? ax.motor.tset : ax.motor.cap);
+          if (ax.spring) availFull += Math.abs(ax.k) * ax.spring.tfull;
+        }
+        const tauE = Math.max(availFull - g.C0 * this.fric, 1e-7) / Math.abs(a.k);
+        const step = TAU / e.Ne, w0 = Math.PI * e.beat;
+        const Efull = c.eta * tauE * step;
+        const Ip = 2 * e.Q * Efull / (Math.PI * w0 * w0 * e.Afull * e.Afull);
+        const es = {
+          id: e.id, axle: e.axle, rotor: e.rotor, Ne: e.Ne, step, w0, Q: e.Q, iso: e.iso, Afull: e.Afull, unlock: e.unlock,
+          natDir: e.natDir || 1, Ip, a: p ? p.a : e.Afull, v: p ? p.v : 0, peak: 0, peakPrev: p && p.peak ? p.peak : e.Afull,
+          locked: p && p.locked === false ? false : true, adv: p && p.adv ? p.adv : 0, work: 0, impulse: 0, dirE: e.natDir || 1,
+          parity: 0, tick: this.bankMap.get('tick:' + e.id) || null, tock: this.bankMap.get('tock:' + e.id) || null, src: e.src,
+        };
+        g.esc = ei;
+        return es;
+      });
+
+      this.cams = c.cams.map(cm => {
+        const o = Object.assign({}, cm, { u: 0, h: 0, liftV: 0 });
+        this.groups[this.axles[cm.axle].group].cams.push(o); return o;
+      });
+
+      this.sources = c.sources.map((s, si) => {
+        const src = Object.assign({}, s, { idx: si, c: 0, n: 0, ld: 0, rate: 0, rng: mulberry32(hashStr('s' + s.key, this.seed)), bank: this.bankMap.get(s.bank) || null, fp: null });
+        if (s.teeth > 0) {   // per-tooth fingerprint: repeatable level, timing and tone offsets
+          const fr = mulberry32(hashStr('fp' + s.key, this.seed));
+          src.fp = new Float32Array(s.teeth * 3); for (let i = 0; i < src.fp.length; i++) src.fp[i] = fr() * 2 - 1;
+        }
+        if (s.kind === 'strain' && s.group >= 0) this.groups[s.group].strainSrc = si;
+        return src;
+      });
+      for (const src of this.sources) if (this.isCounted(src)) { src.c = this.countOf(src); src.n = Math.floor(src.c); src.ld = 0; }
+
+      this.hums = c.hums.map(h => new Hum(h, this.sr));
+
+      if (oldGrab) {   // keep holding if the grabbed rotor survived the edit
+        const ri = rIdx.get(oldGrab.part);
+        if (ri !== undefined) {
+          const r = this.rotors[ri], a = this.axles[r.axle], th = a.k * this.groups[a.group].theta;
+          const ptr = oldGrab.raw - oldGrab.offset;
+          this.grab = { part: oldGrab.part, axle: r.axle, group: a.group, offset: th - ptr, raw: th, target: th };
+        }
+      }
+      for (const [g, lvl] of merges) this.clunk(g, this.sample, lvl);
+    }
+
+    isCounted(src) { return src.kind === 'mesh' || src.kind === 'pin' || src.kind === 'ratchet' || src.kind === 'cam'; }
+
+    captureState() {
+      const ang = {}, om = {}, wind = {}, pend = {}, ax = {};
+      for (const r of this.rotors) { const a = this.axles[r.axle], g = this.groups[a.group]; ang[r.id] = a.k * g.theta + r.phi; }
+      for (const a of this.axles) { const g = this.groups[a.group]; for (const pid of a.partIds) { om[pid] = a.k * g.omega; ax[pid] = a.k * g.theta; } }
+      for (const s of this.springs) wind[s.id] = s.w;
+      for (const e of this.escs) pend[e.id] = { a: e.a, v: e.v, locked: e.locked, adv: e.adv, peak: e.peakPrev };
+      return { ang, om, wind, pend, ax };
+    }
+
+    /* ---------- messages (shared by worklet and main-thread engine) ---------- */
+    handle(m) {
+      switch (m.type) {
+        case 'load': this.load(m.c, m.reset); break;
+        case 'macro': Object.assign(this.macros, m.v); break;
+        case 'run': this.running = !!m.on; break;
+        case 'grab': this.grabStart(m.part, m.angle); break;
+        case 'grabMove': if (this.grab) this.grab.raw = m.angle + this.grab.offset; break;
+        case 'grabEnd': this.grabEnd(m.vel || 0); break;
+        case 'wind': this.wind(m.part, m.delta); break;
+        case 'nudge': this.nudge(m.part); break;
+        case 'strike': this.strike(m.part, m.level || 0.8); break;
+        case 'setOmega': this.setOmega(m.part, m.omega); break;
+      }
+    }
+    findRotor(id) { return this.rotors.findIndex(r => r.id === id); }
+    grabStart(partId, angle) {
+      const ri = this.findRotor(partId); if (ri < 0) return;
+      const r = this.rotors[ri], a = this.axles[r.axle], g = this.groups[a.group];
+      const th = a.k * g.theta;
+      this.grab = { part: partId, axle: r.axle, group: a.group, offset: th - angle, raw: th, target: th };
+      g.stalled = false;
+    }
+    grabEnd(vel) {
+      const gr = this.grab; if (!gr) return; this.grab = null;
+      const a = this.axles[gr.axle], g = this.groups[gr.group];
+      if (g.esc >= 0 && this.escs[g.esc].locked) return;
+      if (Math.abs(vel) > 1.5) {   // flick: hand speed boosted by the assist factor (user decision QC)
+        const wa = this.c.flickAssist * vel, cur = a.k * g.omega;
+        if (Math.sign(wa) !== Math.sign(cur) || Math.abs(wa) > Math.abs(cur)) {
+          const wmax = this.c.omegaMax / g.maxK;
+          g.omega = clamp(wa / a.k, -wmax, wmax); g.stalled = false;
+        }
+      }
+    }
+    setOmega(partId, omega) {
+      for (const a of this.axles) if (a.partIds.indexOf(partId) >= 0) { const g = this.groups[a.group]; g.omega = omega / a.k; g.stalled = false; return; }
+    }
+    wind(partId, delta) {
+      const sp = this.springs.find(s => s.id === partId); if (!sp) return;
+      const dw = -sp.dir * delta; if (!(dw > 0)) return;   // winding turns against the drive direction
+      sp.w += dw; sp.clickAcc += dw;
+      const step = TAU / 12;
+      while (sp.clickAcc >= step) {
+        sp.clickAcc -= step;
+        const t = this.sample + this.D;
+        if (sp.bank) sp.bank.push(t, 0.55, 0.2, 0, 0.8);
+        this.logEv(sp.src, t, 'wind', 0.55);
+      }
+      if (sp.w > sp.W) {   // over-wound: the spring slips with a loud release clunk
+        sp.w = 0.85 * sp.W; sp.clickAcc = 0;
+        const g = this.groups[this.axles[sp.axle].group];
+        this.clunk(g, this.sample, 1); this.logEv(sp.src, this.sample + this.D, 'slip', 1);
+      }
+    }
+    nudge(partId) {
+      const e = this.escs.find(x => x.id === partId); if (!e) return;
+      const s = e.v >= 0 ? 1 : -1; e.v += s * e.w0 * (4 * Math.PI / 180);
+    }
+    strike(partId, level) {
+      const b = this.bankMap.get('res:' + partId); if (!b) return;
+      b.push(this.sample + this.D, level, 0.3, 0, 0.5);
+    }
+    clunk(g, s0, level) {
+      const t = s0 + this.D;
+      if (g.clunkBank) g.clunkBank.push(t, level, 0.6, 0, 1.2);
+      this.logEv(g.strainSrc, t, 'clunk', level);
+    }
+    logEv(s, t, k, l) {
+      const e = { s, t: t / this.sr, k, l };
+      if (this.ev.length < 512) this.ev.push(e);
+      if (this.logAll) this.log.push(e);
+    }
+
+    /* ---------- block processing ---------- */
+    process(L, R, n) {
+      let off = 0;
+      while (off < n) {
+        if (this.pos === 0) this.step();
+        const m = Math.min(this.S - this.pos, n - off);
+        if (!this.silent) {
+          for (let i = 0; i < this.banks.length; i++) this.banks[i].render(this.sample, m, L, R, off);
+          for (let i = 0; i < this.hums.length; i++) this.hums[i].render(m, L, R, off);
+        }
+        this.sample += m; this.pos += m; off += m;
+        if (this.pos >= this.S) this.pos = 0;
+      }
+    }
+
+    step() {
+      if (!this.c) return;
+      const s0 = this.sample, dt = this.dt;
+      if (this.running) {
+        if (this.grab) { const gr = this.grab; gr.target += (gr.raw - gr.target) * Math.min(1, dt / 0.012); }
+        for (const g of this.groups) this.stepGroup(g, dt, s0);
+        for (const e of this.escs) this.stepPend(e, dt);
+      }
+      for (const src of this.sources) if (this.isCounted(src)) this.detect(src, s0);
+      for (const h of this.hums) {
+        const a = this.axles[h.axle], g = this.groups[a.group], m = a.motor;
+        h.f = Math.abs(a.k * g.omega) / TAU;
+        const on = m && m.mode !== 'off' && this.running;
+        h.target = on ? h.level * (0.35 + 0.65 * Math.min(1, m.load)) : h.level * Math.min(1, h.f / 2) * 0.3;
+      }
+    }
+
+    /* Per rigid group: I * dw/dt = drive - load - friction (D8), with Coulomb friction that
+       cannot reverse motion, a latched stall (D20), the ratchet one-way stop (D23) and the
+       escapement lock (D12/F1). Constraint order: escapement, ratchet, stall. */
+    stepGroup(g, dt, s0) {
+      const M = this.macros, fr = this.fric, c = this.c;
+      let w = g.omega;
+      const C0 = g.C0 * fr, bv = g.b * fr, maxK = g.maxK;
+      let Td = 0, avail = 0, Cb = 0;
+      for (const a of g.ax) {
+        const wa = a.k * w, m = a.motor;
+        if (m) {
+          let tau = 0, av = 0;
+          if (m.mode === 'speed') {
+            // DC-motor style droop: friction feed-forward plus torque proportional to speed error
+            const wt = m.dir * m.rpm * TAU / 60 * M.drive;
+            const ff = wt === 0 ? 0 : (C0 + bv * Math.abs(wt / a.k)) / Math.abs(a.k) / g.nMotors;
+            const slip = 0.5 * Math.abs(wt) + 2;
+            tau = Math.sign(wt) * ff + m.cap * clamp((wt - wa) / slip, -1, 1);
+            av = m.cap + ff;
+          } else if (m.mode === 'torque') { tau = m.dir * m.tset * M.drive; av = Math.abs(tau); }
+          m.tau = tau; m.load = av > 0 ? Math.abs(tau) / av : 0;
+          Td += a.k * tau; avail += Math.abs(a.k) * av;
+        }
+        const sp = a.spring;
+        if (sp) { const tau = sp.dir * sp.tfull * (sp.w / sp.W) * M.drive; Td += a.k * tau; avail += Math.abs(a.k * tau); }
+        if (a.brake) Cb += Math.abs(a.k) * a.brake.amount * a.brake.max * M.brake;
+      }
+      // cams: conservative follower-spring load tau = -F dh/dtheta
+      let Tc = 0, lift = 0;
+      for (const cm of g.cams) {
+        const a = this.axles[cm.axle], r = this.rotors[cm.rotor];
+        const x = cm.dir * (a.k * g.theta + r.phi) * cm.lobes / TAU, u = x - Math.floor(x);
+        let h = 0, dh = 0;
+        if (u < 0.7) { const p = Math.PI * u / 0.7; h = cm.lift * 0.5 * (1 - Math.cos(p)); dh = cm.lift * 0.5 * Math.sin(p) * (Math.PI / 0.7) * cm.lobes / TAU; }
+        cm.u = u; cm.h = h;
+        Tc += a.k * (-cm.F * dh * c.pxm * cm.dir);
+        cm.liftV = Math.abs(dh * a.k * w); lift += cm.liftV;
+      }
+      // grab: spring-damper to the pointer, gains scaled to the inertia seen at that rotor (F3)
+      let Tg = 0;
+      const gr = this.grab;
+      if (gr && gr.group === g.idx) {
+        const a = this.axles[gr.axle], th = a.k * g.theta, wa = a.k * w;
+        const Ie = g.I / (a.k * a.k), wn = TAU * c.grabHz;
+        let tau = Ie * wn * wn * (gr.target - th) - 2 * Ie * wn * wa;
+        // a hand can lean on a driven train (up to 0.8 x its drive, QA) or spin an undriven one
+        const cap = avail > 1e-12 ? 0.8 * avail / Math.abs(a.k) : Ie * c.alphaHand;
+        Tg = a.k * clamp(tau, -cap, cap);
+      }
+      const Tact = Td + Tg + Tc; g.lastT = Tact;
+      const sd = Math.sign(Td);
+      const resist = C0 + Cb + (Tg * sd < 0 ? -Tg * sd : 0) + (Tc * sd < 0 ? -Tc * sd : 0);
+
+      const esc = g.esc >= 0 ? this.escs[g.esc] : null;
+      let dth = 0;
+      if (esc && esc.locked) { w = 0; g.stalled = false; }
+      else {
+        if (w === 0) {
+          const Cst = 1.2 * C0 + Cb, thr = g.stalled ? 1.15 * Cst : Cst;   // static friction + stall hysteresis
+          if (Math.abs(Tact) > thr) { w = (Tact - Math.sign(Tact) * (C0 + Cb)) / g.I * dt; g.stalled = false; }
+          else g.stalled = avail > 1e-12 && Math.abs(Td) > 0;
+        } else {
+          w += (Tact - bv * w) / g.I * dt;
+          const dec = (C0 + Cb) / g.I * dt;
+          if (Math.abs(w) <= dec) {
+            if (g.wSlow * maxK > 1.5 && (avail > 0 || Cb > 0)) this.clunk(g, s0, Math.min(1, g.wSlow * maxK / 30));
+            w = 0;
+          } else w -= Math.sign(w) * dec;
+        }
+        for (const a of g.ratchets) {
+          if (a.ratchet * a.k * w < 0) { if (Math.abs(a.k * w) > 2) this.clunk(g, s0, Math.min(1, Math.abs(a.k * w) / 30)); w = 0; }
+        }
+        const wmax = c.omegaMax / maxK;
+        if (w > wmax) w = wmax; else if (w < -wmax) w = -wmax;
+        if (!isFinite(w)) { w = 0; this.nanCount++; }
+        dth = w * dt;
+        if (esc) {   // released escape wheel: advance exactly one tooth, then lock and kick the pendulum
+          const a = this.axles[esc.axle];
+          const dA = esc.dirE * a.k * dth;
+          if (esc.adv + dA < 0) { w = 0; dth = -esc.adv * esc.dirE / a.k; esc.adv = 0; }
+          else if (dA !== 0) {
+            const before = esc.adv;
+            const tauE = esc.dirE * (Tact - Math.sign(w) * (C0 + Cb)) / a.k;
+            if (esc.adv + dA >= esc.step) {
+              const frac = (esc.step - before) / dA;
+              if (tauE > 0) esc.work += tauE * (esc.step - before);
+              dth *= frac;
+              const wLock = Math.abs(a.k * w);
+              w = 0; esc.locked = true; esc.adv = 0;
+              esc.impulse = c.eta * esc.work; esc.work = 0;
+              this.escTick(esc, s0 + frac * this.S, wLock);
+            } else { esc.adv += dA; if (tauE > 0) esc.work += tauE * dA; }
+          }
+        }
+        g.theta += dth;
+        if (!isFinite(g.theta)) { g.theta = 0; this.nanCount++; }
+      }
+      g.omega = w;
+      for (const a of g.ax) if (a.spring) { const sp = a.spring; sp.w = clamp(sp.w - sp.dir * a.k * dth, 0, sp.W); }
+
+      // strain: load against what the drive could give (F2)
+      g.wSlow += (Math.abs(w) - g.wSlow) * Math.min(1, dt / 0.06);
+      g.avail = avail;
+      const rho = avail > 1e-12 ? resist / avail : 0;
+      g.rho = rho;
+      const active = avail > 1e-12 && (w !== 0 || g.stalled);
+      const sT = active ? smoothstep(0.7, 1.0, rho) : 0;
+      g.s += (sT - g.s) * Math.min(1, dt / 0.03);
+      const sb = g.strainBank;
+      if (sb) {
+        const spd = Math.abs(w) * maxK;
+        let cont = 0;
+        if (g.s > 0.5 && spd < 2) cont += g.s * g.s * 0.5;    // groan while nearly stalled
+        cont += Math.min(1, lift / 400) * 0.12;               // cam lift creak
+        sb.contT = cont; if (cont > 1e-6) sb.awake = true;
+        if (g.s > 0.03) {                                     // stick-slip creaks
+          const rate = clamp(spd * 40, 3, 80);
+          if (g.rng() < rate * dt * g.s) {
+            const t = s0 + g.rng() * this.S + this.D, l = g.s * (0.5 + 0.5 * g.rng());
+            sb.push(t, l, 0.8, g.rng() * 2 - 1, 1.5);
+            this.logEv(g.strainSrc, t, 'creak', l);
+          }
+        }
+      }
+    }
+
+    /* Pendulum: damped oscillator; unlocks the escape wheel at each zero crossing (one beat). */
+    stepPend(e, dt) {
+      const ratio = Math.min(1, e.peakPrev / e.Afull);
+      const w0 = e.w0 / (1 + 0.5 * e.iso * (1 - ratio));   // isochronism liberty (F6)
+      e.v += (-w0 * w0 * Math.sin(e.a) - (w0 / e.Q) * e.v) * dt;
+      if (e.impulse > 0) { const s = e.v >= 0 ? 1 : -1; e.v = s * Math.sqrt(e.v * e.v + 2 * e.impulse / e.Ip); e.impulse = 0; }
+      const prev = e.a; e.a += e.v * dt;
+      if (e.a > 1.2) { e.a = 1.2; e.v = 0; } else if (e.a < -1.2) { e.a = -1.2; e.v = 0; }
+      const aa = Math.abs(e.a); if (aa > e.peak) e.peak = aa;
+      if ((prev < 0) !== (e.a < 0)) {
+        e.peakPrev = e.peak; e.peak = 0;
+        if (e.locked && e.peakPrev > e.unlock) {
+          const a = this.axles[e.axle], g = this.groups[a.group];
+          e.locked = false; e.adv = 0; e.work = 0;
+          e.dirE = Math.sign(g.lastT * a.k) || e.natDir; g.stalled = false;
+        }
+      }
+      if (!isFinite(e.a) || !isFinite(e.v)) { e.a = 0; e.v = 0; this.nanCount++; }
+    }
+    escTick(e, sTime, wLock) {
+      const amp = Math.max(e.peakPrev, Math.abs(e.a));
+      const level = 0.9 * clamp(amp / e.Afull, 0, 1.5) * (0.85 + 0.15 * Math.min(1, wLock / 20));
+      const bank = e.parity ? e.tock : e.tick;
+      const kind = e.parity ? 'tock' : 'tick'; e.parity ^= 1;
+      const wear = this.macros.wear, g = this.groups[this.axles[e.axle].group], rng = g.rng;
+      const t = sTime + this.D + (0.02e-3 + 1.5e-3 * wear) * this.sr * (rng() * 2 - 1);
+      const lv = level * (1 + (0.02 + 0.2 * wear) * (rng() * 2 - 1));
+      if (bank) bank.push(t, lv, 0.4, (0.1 + 0.4 * wear) * (rng() * 2 - 1), 0.6);
+      this.logEv(e.src, t, kind, lv);
+    }
+
+    /* ---------- event detection by angle crossing (D13, F8 hysteresis) ---------- */
+    countOf(src) {
+      const r = this.rotors[src.rotor], a = this.axles[r.axle], g = this.groups[a.group];
+      return src.sgn * (a.k * g.theta + r.phi - src.offset) * src.mult / TAU - src.cofs;
+    }
+    detect(src, s0) {
+      const r = this.rotors[src.rotor], a = this.axles[r.axle], g = this.groups[a.group];
+      const c1 = this.countOf(src), c0 = src.c; src.c = c1;
+      src.rate = Math.abs(a.k * g.omega) * src.mult / TAU;
+      if ((src.kind === 'mesh' || src.kind === 'ratchet') && src.bank) src.bank.setDamp(1 + Math.max(0, src.rate - 15) / 25);
+      const dc = c1 - c0; if (dc === 0) return;
+      const H = 0.25; let cnt = 0;
+      if (dc > 0) {
+        while (c1 >= src.n + 1 + (src.ld < 0 ? H : 0)) {
+          src.n += 1; src.ld = 1;
+          if (++cnt > 8) { src.n = Math.floor(c1); break; }
+          this.fire(src, src.n, s0 + clamp((src.n - c0) / dc, 0, 1) * this.S);
+        }
+      } else {
+        while (c1 < src.n - (src.ld > 0 ? H : 0)) {
+          const x = src.n; src.n -= 1; src.ld = -1;
+          if (++cnt > 8) { src.n = Math.floor(c1); break; }
+          if (!src.fwdOnly) this.fire(src, x, s0 + clamp((x - c0) / dc, 0, 1) * this.S);
+        }
+      }
+    }
+    /* One contact event. Discrete-click character (jitter, fingerprint, noise burst) fades out
+       as the rate rises through 18..35 events/s; the whine is the same impulses, so its
+       fundamental is exactly the event rate (D18 / F8). */
+    fire(src, x, sTime) {
+      const R = src.rate, wear = this.macros.wear, rng = src.rng;
+      const g = smoothstep(LOG18, LOG35, Math.log(Math.max(R, 1e-3)));
+      const jb = 1 - g;
+      let fl = 0, ft = 0, fo = 0;
+      if (src.fp) { const T = src.teeth, i = (((x % T) + T) % T) * 3; fl = src.fp[i]; ft = src.fp[i + 1]; fo = src.fp[i + 2]; }
+      const Lj = 0.02 * jb + 0.25 * wear, Tj = (0.02e-3 * jb + 2e-3 * wear) * this.sr, Oj = 0.15 * jb + 0.5 * wear;
+      const r1 = rng() * 2 - 1, r2 = rng() * 2 - 1, r3 = rng() * 2 - 1;
+      const ra = this.rotors[src.rotor], a = this.axles[ra.axle], grp = this.groups[a.group];
+      const v = clamp(Math.abs(a.k * grp.omega) * src.rad / 300, 0, 2);
+      let level = src.kind === 'cam' ? clamp(src.lift / 24, 0.2, 1.4) : Math.pow(v, 0.7);
+      level *= 1 + Lj * (0.6 * fl + 0.4 * r1);
+      const t = sTime + this.D + Tj * (0.5 * ft + 0.5 * r2);
+      const tone = Oj * (0.6 * fo + 0.4 * r3);
+      const amp = level * Math.pow(25 / Math.max(R, 25), 0.45) * (src.gain || 1);
+      const tilt = 1.2 * (1 - src.bright * Math.min(1, v));
+      if (src.bank) src.bank.push(t, amp, tilt, tone, 0.6 * jb);
+      this.logEv(src.idx, t, src.kind, amp);
+      if (src.kind === 'mesh' && wear > 0 && rng() < wear * 0.5) {   // backlash rattle
+        const t2 = t + (0.002 + 0.006 * rng()) * this.sr, a2 = amp * Math.pow(10, -(8 + 12 * rng()) / 20);
+        if (src.bank) src.bank.push(t2, a2, tilt, -tone, 0.6 * jb);
+        this.logEv(src.idx, t2, 'rattle', a2);
+      }
+    }
+
+    snapshot() {
+      const c = this.c; if (!c) return null;
+      const nr = this.rotors.length, na = this.axles.length, ng = this.groups.length;
+      const ang = new Float32Array(nr), om = new Float32Array(nr), axA = new Float32Array(na), axW = new Float32Array(na);
+      const wrap = x => x - TAU * Math.floor(x / TAU);
+      for (let i = 0; i < nr; i++) { const r = this.rotors[i], a = this.axles[r.axle], g = this.groups[a.group]; ang[i] = wrap(a.k * g.theta + r.phi); om[i] = a.k * g.omega; }
+      for (let i = 0; i < na; i++) { const a = this.axles[i], g = this.groups[a.group]; axA[i] = wrap(a.k * g.theta); axW[i] = a.k * g.omega; }
+      const gs = new Uint8Array(ng), st = new Float32Array(ng);
+      for (let i = 0; i < ng; i++) { const g = this.groups[i]; gs[i] = (g.stalled ? 1 : 0) | (g.esc >= 0 && this.escs[g.esc].locked ? 2 : 0); st[i] = g.s; }
+      const wind = new Float32Array(this.springs.length); this.springs.forEach((s, i) => { wind[i] = s.w / s.W; });
+      const pend = new Float32Array(this.escs.length); this.escs.forEach((e, i) => { pend[i] = e.a; });
+      const cam = new Float32Array(this.cams.length); this.cams.forEach((cm, i) => { cam[i] = cm.h; });
+      const rate = new Float32Array(this.sources.length); this.sources.forEach((s, i) => { rate[i] = s.rate; });
+      const ev = this.ev; this.ev = [];
+      return { type: 'snap', ver: c.ver, t: this.sample / this.sr, ang, om, axA, axW, gs, st, wind, pend, cam, rate, ev, run: this.running };
+    }
+  }
+
+  /* ---------- Master: DC block, look-ahead peak limiter (-1 dBFS), clamp, meter ---------- */
+  class Master {
+    constructor(sr) {
+      this.sr = sr; this.L = Math.max(1, Math.round(0.005 * sr));
+      this.bl = new Float32Array(this.L); this.br = new Float32Array(this.L); this.bi = 0;
+      this.env = 0; this.g = 1; this.ceil = Math.pow(10, -1 / 20);
+      this.rel = Math.exp(-1 / (0.15 * sr)); this.att = Math.exp(-1 / (0.0012 * sr));
+      this.vol = 1; this.d = [0, 0, 0, 0];
+      this.preMax = 0; this.nonFinite = 0; this.clamped = 0;
+      this.mpk = [0, 0]; this.mss = [0, 0]; this.mn = 0;
+    }
+    process(iL, iR, oL, oR, n) {
+      const d = this.d, ceil = this.ceil;
+      for (let i = 0; i < n; i++) {
+        let xl = iL[i] * this.vol, xr = iR[i] * this.vol;
+        if (!isFinite(xl) || !isFinite(xr)) { xl = 0; xr = 0; this.nonFinite++; }
+        const yl = xl - d[0] + 0.9995 * d[1]; d[0] = xl; d[1] = yl;
+        const yr = xr - d[2] + 0.9995 * d[3]; d[2] = xr; d[3] = yr;
+        const p = Math.max(Math.abs(yl), Math.abs(yr));
+        if (p > this.preMax) this.preMax = p;
+        this.env = Math.max(p, this.env * this.rel);
+        const tg = this.env > ceil ? ceil / this.env : 1;
+        this.g = tg < this.g ? tg + (this.g - tg) * this.att : tg;
+        const dl = this.bl[this.bi], dr = this.br[this.bi];
+        this.bl[this.bi] = yl; this.br[this.bi] = yr; this.bi = (this.bi + 1) % this.L;
+        let ol = dl * this.g, or = dr * this.g;
+        if (ol > ceil) { ol = ceil; this.clamped++; } else if (ol < -ceil) { ol = -ceil; this.clamped++; }
+        if (or > ceil) { or = ceil; this.clamped++; } else if (or < -ceil) { or = -ceil; this.clamped++; }
+        oL[i] = ol; oR[i] = or;
+        const al = Math.abs(ol), ar = Math.abs(or);
+        if (al > this.mpk[0]) this.mpk[0] = al; if (ar > this.mpk[1]) this.mpk[1] = ar;
+        this.mss[0] += ol * ol; this.mss[1] += or * or; this.mn++;
+      }
+    }
+    readMeter() {
+      const n = Math.max(1, this.mn);
+      const m = { pl: this.mpk[0], pr: this.mpk[1], rl: Math.sqrt(this.mss[0] / n), rr: Math.sqrt(this.mss[1] / n), red: 1 - this.g };
+      this.mpk[0] = this.mpk[1] = 0; this.mss[0] = this.mss[1] = 0; this.mn = 0;
+      return m;
+    }
+  }
+
+  return { Engine, Master, Bank, mulberry32, hashStr };
+}
+
+/* AudioWorklet processors. Built into the module text together with ENGINE_FACTORY. */
+function WORKLET_MAIN(lib) {
+  class EngineProc extends AudioWorkletProcessor {
+    constructor() {
+      super(); this.e = new lib.Engine(sampleRate); this.q = 0;
+      this.port.onmessage = ev => {
+        const m = ev.data;
+        if (m.type === 'getState') this.port.postMessage({ type: 'state', id: m.id, s: this.e.captureState() });
+        else this.e.handle(m);
+      };
+    }
+    process(inputs, outputs) {
+      const o = outputs[0]; if (!o || !o[0]) return true;
+      const L = o[0], R = o[1] || o[0];
+      this.e.process(L, R, L.length);
+      if (++this.q >= 4) { this.q = 0; const s = this.e.snapshot(); if (s) this.port.postMessage(s); }
+      return true;
+    }
+  }
+  registerProcessor('ms-engine', EngineProc);
+
+  class MasterProc extends AudioWorkletProcessor {
+    constructor() {
+      super(); this.m = new lib.Master(sampleRate); this.rec = false; this.q = 0; this.frames = 0; this.zero = new Float32Array(128);
+      this.newChunk();
+      this.port.onmessage = ev => {
+        const d = ev.data;
+        if (d.type === 'vol') this.m.vol = d.v;
+        else if (d.type === 'rec') {
+          if (d.on) { this.rec = true; this.frames = 0; this.newChunk(); }
+          else if (this.rec) { this.rec = false; this.flush(true); }
+        }
+      };
+    }
+    newChunk() { this.cl = new Float32Array(4096); this.cr = new Float32Array(4096); this.ci = 0; }
+    flush(done) {
+      const l = this.cl.slice(0, this.ci), r = this.cr.slice(0, this.ci);
+      this.port.postMessage({ type: 'chunk', l, r, done, frames: this.frames }, [l.buffer, r.buffer]);
+      this.newChunk();
+    }
+    process(inputs, outputs) {
+      const o = outputs[0]; if (!o || !o[0]) return true;
+      const n = o[0].length, inp = inputs[0];
+      if (this.zero.length !== n) this.zero = new Float32Array(n);
+      const iL = inp && inp[0] ? inp[0] : this.zero, iR = inp && inp[1] ? inp[1] : iL;
+      const oL = o[0], oR = o[1] || o[0];
+      this.m.process(iL, iR, oL, oR, n);
+      if (this.rec) {
+        for (let i = 0; i < n; i++) {
+          this.cl[this.ci] = oL[i]; this.cr[this.ci] = oR[i]; this.ci++;
+          if (this.ci >= 4096) this.flush(false);
+        }
+        this.frames += n;
+      }
+      if (++this.q >= 4) { this.q = 0; const m = this.m.readMeter(); m.type = 'meter'; m.pre = this.m.preMax; this.port.postMessage(m); }
+      return true;
+    }
+  }
+  registerProcessor('ms-master', MasterProc);
+}
+</script>
+<script>
+'use strict';
+/* =====================================================================
+   CONFIG
+   ===================================================================== */
+const TAU = Math.PI * 2;
+const CFG = {
+  PX_M: 0.25e-3,          // bench scale: 1 px = 0.25 mm
+  THICK: 0.002,           // rotor plate thickness, m
+  MU: 1.5e-6,             // Coulomb bearing friction per axle, N m ...
+  MU_I: 4,                // ... plus this much per kg m^2 of axle inertia (heavier parts load their bearings)
+  VISC: 2e-8,             // viscous friction per axle, N m s
+  MOTOR_I: 5e-8, CRANK_I: 2e-8, BARREL_I: 2.7e-7, HUB_I: 1e-8,
+  ESC_SKELETON: 0.35,     // escape wheels are mostly air
+  OMEGA_MAX: 400,         // rad/s per axle (D8)
+  ALPHA_HAND: 600,        // rad/s^2 a hand can give the grabbed rotor (F4)
+  GRAB_HZ: 25, FLICK_ASSIST: 4, ETA: 0.3,
+  A_FULL: 8 * Math.PI / 180, A_UNLOCK: 2 * Math.PI / 180,
+  MESH_TOL: 0.5, SNAP_AXLE: 10, SNAP_MESH: 16, GRID: 10,
+  CAM_R0: 26, RES_R: { bell: 22, plate: 26, box: 24 },
+  PIN_REACH: 40, CAM_REACH: 80,
+  SAMPLE_RATE_TEST: 48000,
+};
+const MATERIALS = {
+  brass:   { rho: 8500, mf: 1.00, t60: 0.35, hm: 0.50, bright: 0.70, color: '#b8862f' },
+  steel:   { rho: 7850, mf: 1.25, t60: 0.60, hm: 0.65, bright: 0.90, color: '#9aa3ab' },
+  iron:    { rho: 7200, mf: 0.85, t60: 0.15, hm: 0.40, bright: 0.50, color: '#6a665f' },
+  wood:    { rho: 700,  mf: 0.55, t60: 0.04, hm: 0.25, bright: 0.30, color: '#8a5a33' },
+  plastic: { rho: 1200, mf: 0.70, t60: 0.03, hm: 0.30, bright: 0.40, color: '#c9584a' },
+};
+const MAT_NAMES = Object.keys(MATERIALS);
+const MODE_RATIOS = {
+  disc: [1, 1.59, 2.14, 2.30, 2.65, 2.92, 3.16, 3.50],
+  bar: [1, 2.76, 5.40, 8.93, 13.3, 18.6],
+  bell: [0.5, 1, 1.18, 1.5, 2, 2.5, 2.66, 3.01, 4.1, 5.4],
+  plate: [1, 1.6, 2.3, 2.7, 3.6, 4.2, 5.1, 5.8, 6.4, 7.3],
+  box: [1, 1.4, 2.2, 2.9, 3.8],
+};
+const SHAPE_T60 = { bell: 6, plate: 3, box: 1 };
+
+/* =====================================================================
+   MODEL
+   ===================================================================== */
+const ROTOR_TYPES = new Set(['gear', 'escape', 'ratchet', 'cam']);
+const PART_LABEL = { gear: 'Gear', motor: 'Crank / motor', spring: 'Mainspring', escape: 'Escapement', ratchet: 'Ratchet', cam: 'Cam', res: 'Bell / plate / box', brake: 'Brake' };
+const PART_DEFAULTS = {
+  gear:    { layer: 0, teeth: 24, pins: 0, material: 'brass', target: 'auto', vol: 0, pan: 'auto' },
+  motor:   { style: 'motor', mode: 'speed', rpm: 60, torque: 0.1, cap: 0.2, dir: 1, hum: false, humLevel: -24, vol: 0, pan: 'auto' },
+  spring:  { turns: 3, strength: 2, dir: 1, vol: 0, pan: 'auto' },
+  escape:  { layer: 0, teeth: 30, beat: 2, q: 60, iso: 0, contrast: 0.5, material: 'steel', vol: 0, pan: 'auto' },
+  ratchet: { layer: 0, teeth: 24, dir: 'auto', material: 'steel', vol: 0, pan: 'auto' },
+  cam:     { layer: 0, lobes: 1, lift: 16, spring: 0.08, side: 1, dir: 'auto', material: 'iron', target: 'auto', vol: 0, pan: 'auto' },
+  res:     { shape: 'bell', pitch: 880, decay: 1, material: 'brass', vol: 0, pan: 'auto' },
+  brake:   { amount: 1, max: 0.5, shoe: 'wood', vol: 0, pan: 'auto' },
+};
+const PART_KEYS = {};
+for (const t in PART_DEFAULTS) PART_KEYS[t] = ['id', 'type', 'x', 'y'].concat(Object.keys(PART_DEFAULTS[t]));
+
+function newModel() {
+  return { format: 'mechanism-synth', version: 1, seed: 1234, friction: 1,
+    macros: { brake: 0, drive: 1, wear: 0 }, master: { vol: 0.8, housing: 'open' }, parts: [] };
+}
+function cloneModel(m) { return JSON.parse(JSON.stringify(m)); }
+function idNum(id) { return parseInt(String(id).replace(/\D/g, ''), 10) || 0; }
+function nextId(model) { let n = 0; for (const p of model.parts) n = Math.max(n, idNum(p.id)); return 'p' + (n + 1); }
+function makePart(type, x, y, over) { return Object.assign({ id: '', type, x, y }, cloneModel(PART_DEFAULTS[type]), over || {}); }
+
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const round2 = x => Math.round(x * 100) / 100;
+const axleKey = (x, y) => x.toFixed(2) + ',' + y.toFixed(2);
+
+function rotorRadius(p) {
+  switch (p.type) { case 'gear': case 'escape': case 'ratchet': return 2 * p.teeth; case 'cam': return CFG.CAM_R0 + p.lift; }
+  return 0;
+}
+function rotorOuter(p) {
+  switch (p.type) { case 'gear': case 'escape': return 2 * p.teeth + 4; case 'ratchet': return 2 * p.teeth + 3; case 'cam': return CFG.CAM_R0 + p.lift + 1; }
+  return 0;
+}
+function resRadius(p) { return CFG.RES_R[p.shape] || 24; }
+function rotorInertia(p) {   // solid disc I = 1/2 rho pi t r^4 (D7)
+  const mat = MATERIALS[p.material] || MATERIALS.brass;
+  const r = rotorRadius(p) * CFG.PX_M;
+  let I = 0.5 * mat.rho * Math.PI * CFG.THICK * r * r * r * r;
+  if (p.type === 'escape') I *= CFG.ESC_SKELETON;
+  return I;
+}
+function dirVal(d, nat) { return d === 'cw' ? 1 : d === 'ccw' ? -1 : (nat || 1); }
+function camHeadRest(cam) { return { x: cam.x + cam.side * 60, y: cam.y - CFG.CAM_R0 - 14 }; }
+function pendGeom(esc) { const r = 2 * esc.teeth; return { px: esc.x, py: esc.y - r - 16, L: 2 * r + 56, bob: 11 }; }
+
+/* Group parts into axles and check every placement rule (D3, D5). */
+function analyze(model) {
+  const fail = (reason, bad) => ({ ok: false, reason, bad: bad || [] });
+  const axMap = new Map(), axles = [], res = [];
+  for (const p of model.parts) {
+    if (p.type === 'res') { res.push(p); continue; }
+    const key = axleKey(p.x, p.y);
+    let a = axMap.get(key);
+    if (!a) { a = { key, x: p.x, y: p.y, rotors: [], drive: null, brake: null, parts: [], idx: axles.length }; axMap.set(key, a); axles.push(a); }
+    a.parts.push(p);
+    if (ROTOR_TYPES.has(p.type)) a.rotors.push(p);
+    else if (p.type === 'brake') { if (a.brake) return fail('This axle already has a brake', [p.id]); a.brake = p; }
+    else { if (a.drive) return fail('This axle already has a drive', [p.id]); a.drive = p; }
+  }
+  for (const a of axles) {
+    if (a.rotors.length > 2) return fail('An axle holds at most two rotors', [a.rotors[2].id]);
+    if (a.rotors.length === 2 && a.rotors[0].layer === a.rotors[1].layer) return fail('Both rotors on this axle are on the same layer', [a.rotors[1].id]);
+    a.rotors.sort((p, q) => p.layer - q.layer);
+    a.outer = Math.max(10, ...a.rotors.map(rotorOuter));
+  }
+  const meshes = [];
+  for (let i = 0; i < axles.length; i++) for (let j = i + 1; j < axles.length; j++) {
+    const A = axles[i], B = axles[j], d = dist(A, B);
+    if (d < 8) return fail('Axles are too close together', A.parts.concat(B.parts).map(p => p.id));
+    if (!A.rotors.length && d < B.outer + 4) return fail('A bare hub cannot sit under another part', A.parts.map(p => p.id));
+    if (!B.rotors.length && d < A.outer + 4) return fail('A bare hub cannot sit under another part', B.parts.map(p => p.id));
+    for (const ra of A.rotors) for (const rb of B.rotors) {
+      if (ra.layer !== rb.layer) continue;
+      if (ra.type === 'gear' && rb.type === 'gear') {
+        const D = 2 * ra.teeth + 2 * rb.teeth;
+        if (Math.abs(d - D) <= CFG.MESH_TOL) { meshes.push([ra, rb, A, B]); continue; }
+      }
+      if (d < rotorOuter(ra) + rotorOuter(rb) - 1) return fail('Parts overlap without meshing', [ra.id, rb.id]);
+    }
+  }
+  for (let i = 0; i < res.length; i++) {
+    const r = res[i], rr = resRadius(r);
+    for (const a of axles) if (dist(r, a) < rr + a.outer - 1) return fail('A resonator cannot overlap a part', [r.id]);
+    for (let j = i + 1; j < res.length; j++) if (dist(r, res[j]) < rr + resRadius(res[j]) - 1) return fail('Resonators overlap', [r.id, res[j].id]);
+  }
+  // rigid groups by BFS over meshes; ratio k_b = -k_a * N_a / N_b (D6)
+  const adj = axles.map(() => []);
+  for (const [ra, rb, A, B] of meshes) { adj[A.idx].push([B.idx, -ra.teeth / rb.teeth, ra, rb]); adj[B.idx].push([A.idx, -rb.teeth / ra.teeth, rb, ra]); }
+  const k = new Float64Array(axles.length), gid = new Int32Array(axles.length).fill(-1), groups = [];
+  for (let s = 0; s < axles.length; s++) {
+    if (gid[s] >= 0) continue;
+    const g = [s]; gid[s] = groups.length; k[s] = 1;
+    for (let qi = 0; qi < g.length; qi++) {
+      const i = g[qi];
+      for (const [j, f, ra, rb] of adj[i]) {
+        const want = k[i] * f;
+        if (gid[j] < 0) { gid[j] = groups.length; k[j] = want; g.push(j); }
+        else if (Math.abs(k[j] - want) > 1e-9 * Math.abs(want)) return fail('This gear loop would lock the train', [ra.id, rb.id]);
+      }
+    }
+    groups.push(g);
+  }
+  for (const g of groups) {
+    const escs = []; for (const ai of g) for (const r of axles[ai].rotors) if (r.type === 'escape') escs.push(r.id);
+    if (escs.length > 1) return fail('One train can have only one escapement', escs);
+  }
+  return { ok: true, axles, meshes, groups, k, gid, res };
+}
+
+function resolveTarget(p, res, reachFrom, reach) {
+  if (p.target === 'none') return null;
+  if (p.target && p.target !== 'auto') return res.find(r => r.id === p.target) || null;
+  let best = null, bd = Infinity;
+  for (const r of res) { const d = dist(r, reachFrom); if (d <= reach && d < bd) { best = r; bd = d; } }
+  return best;
+}
+
+function modalSpec(key, shape, f0, mat, x, pan, gain, o) {
+  o = o || {};
+  const ratios = MODE_RATIOS[shape], f = [], t = [], w = [];
+  const t60 = mat.t60 * (o.t60mult || 1);
+  ratios.forEach((q, m) => {
+    f.push(f0 * q);
+    t.push(Math.max(0.004, t60 * Math.pow(mat.hm, Math.log2(q))));
+    w.push(Math.pow(1 / (m + 1), 0.5) * (0.15 + 0.85 * Math.abs(Math.sin((m + 1) * Math.PI * x))));
+  });
+  return { key, f0, f, t, w, pan, gain, bright: mat.bright, envTau: o.envTau || 0.0005, dry: o.dry == null ? 0.2 : o.dry, pulse: o.pulse };
+}
+function customSpec(key, freqs, t60s, weights, pan, gain, bright, o) {
+  o = o || {};
+  return { key, f0: freqs[0], f: freqs, t: t60s, w: weights, pan, gain, bright, envTau: o.envTau || 0.0005, dry: o.dry == null ? 0.2 : o.dry, pulse: o.pulse };
+}
+const panAuto = x => clamp(x / 600, -1, 1) * 0.8;
+const panOf = (p, x) => (p.pan === 'auto' || p.pan == null) ? panAuto(x) : clamp(+p.pan, -1, 1);
+const volOf = p => p.vol <= -60 ? 0 : Math.pow(10, (p.vol || 0) / 20);
+const shortName = p => p.type === 'gear' ? p.teeth + 'T' : p.type === 'res' ? p.shape : p.type;
+
+/* Compile the editable model into what the engine runs, plus geometry for the UI. */
+function compile(model, extra) {
+  extra = extra || {};
+  const an = analyze(model);
+  if (!an.ok) return an;
+  const { axles, meshes, groups, k, gid, res } = an;
+  // the direction the group naturally turns, from its first drive
+  const natG = groups.map(g => { for (const ai of g) { const d = axles[ai].drive; if (d && d.type !== 'brake') return Math.sign(k[ai]) * (d.dir || 1); } return 1; });
+  const engAxles = axles.map((a, i) => {
+    let I = 0; for (const r of a.rotors) I += rotorInertia(r);
+    let motor = null;
+    const d = a.drive;
+    if (d && d.type === 'motor') { I += d.style === 'crank' ? CFG.CRANK_I : CFG.MOTOR_I; motor = { mode: d.mode, rpm: d.rpm, tset: d.torque * 1e-3, cap: d.cap * 1e-3, dir: d.dir }; }
+    if (d && d.type === 'spring') I += CFG.BARREL_I;
+    if (!a.rotors.length) I += CFG.HUB_I;
+    const nat = Math.sign(k[i]) * natG[gid[i]];
+    const rat = a.rotors.find(r => r.type === 'ratchet');
+    return { k: k[i], I, mu: CFG.MU + CFG.MU_I * I, b: CFG.VISC, group: gid[i], partIds: a.parts.map(p => p.id), nat,
+      motor, brake: a.brake ? { amount: a.brake.amount, max: a.brake.max * 1e-3 } : null, ratchet: rat ? dirVal(rat.dir, nat) : 0 };
+  });
+  const groupKeys = groups.map(g => { let best = null; for (const ai of g) for (const p of axles[ai].parts) if (!best || idNum(p.id) < idNum(best)) best = p.id; return best; });
+  const engGroups = groups.map((g, gi) => {
+    let I = 0, C0 = 0, b = 0, maxK = 0;
+    for (const ai of g) { const a = engAxles[ai]; I += a.I * a.k * a.k; C0 += Math.abs(a.k) * a.mu; b += a.k * a.k * a.b; maxK = Math.max(maxK, Math.abs(a.k)); }
+    return { key: groupKeys[gi], axles: g, I, C0, b, maxK };
+  });
+  const rotors = [], rIndex = new Map();
+  axles.forEach((a, ai) => a.rotors.forEach(r => { rIndex.set(r.id, rotors.length); rotors.push({ id: r.id, axle: ai, type: r.type }); }));
+
+  const banks = [], bankKeys = new Set(), sources = [], meta = [], targets = new Map();
+  const addBank = spec => { if (!bankKeys.has(spec.key)) { bankKeys.add(spec.key); banks.push(spec); } return spec.key; };
+  const addSource = (s, m) => { sources.push(s); meta.push(m); return sources.length - 1; };
+
+  for (const r of res) {
+    const mat = MATERIALS[r.material] || MATERIALS.brass;
+    addBank(modalSpec('res:' + r.id, r.shape, r.pitch, mat, 0.3, panOf(r, r.x), 0.45 * volOf(r),
+      { t60mult: (SHAPE_T60[r.shape] || 1) * r.decay, envTau: 0.0008, dry: 0.08 }));
+  }
+  addBank(modalSpec('bench', 'box', 150, MATERIALS.wood, 0.3, 0, 0.5, { t60mult: 3, dry: 0.1 }));
+
+  for (const [ra, rb, A, B] of meshes) {
+    const small = ra.teeth <= rb.teeth ? ra : rb, sA = small === ra ? A : B, oA = small === ra ? B : A;
+    const mat = MATERIALS[small.material] || MATERIALS.brass, r = 2 * small.teeth;
+    const key = 'mesh:' + [ra.id, rb.id].sort().join(':');
+    const t = r / (2 * ra.teeth + 2 * rb.teeth);
+    const cx = sA.x + (oA.x - sA.x) * t, cy = sA.y + (oA.y - sA.y) * t;
+    addBank(modalSpec(key, 'disc', 2400 * (24 / r) * mat.mf, mat, 0.37, panOf(small, cx), 0.22 * volOf(small), { dry: 0.25, pulse: 0.6 }));
+    addSource({ key, kind: 'mesh', rotor: rIndex.get(small.id), mult: small.teeth, teeth: small.teeth, offset: 0, sgn: 1, cofs: 0, rad: r, bright: mat.bright, bank: key, fwdOnly: false },
+      { key, kind: 'mesh', label: ra.teeth + 'T · ' + rb.teeth + 'T mesh', parts: [ra.id, rb.id], x: cx, y: cy });
+  }
+  for (const a of axles) for (const p of a.rotors) {
+    const mat = MATERIALS[p.material] || MATERIALS.brass, r = rotorRadius(p), ri = rIndex.get(p.id);
+    const nat = engAxles[a.idx].nat;
+    if (p.type === 'gear' && p.pins > 0) {
+      const tgt = resolveTarget(p, res, a, r + CFG.PIN_REACH);
+      const off = tgt ? Math.atan2(tgt.y - a.y, tgt.x - a.x) : -Math.PI / 2;
+      let bank, bright;
+      if (tgt) { bank = 'res:' + tgt.id; bright = (MATERIALS[tgt.material] || mat).bright; targets.set(p.id, tgt.id); }
+      else { bank = addBank(modalSpec('pin:' + p.id, 'disc', 2400 * (24 / r) * mat.mf * 0.8, mat, 0.25, panOf(p, a.x), 0.25 * volOf(p))); bright = mat.bright; }
+      addSource({ key: 'pin:' + p.id, kind: 'pin', rotor: ri, mult: p.pins, teeth: p.pins, offset: off, sgn: 1, cofs: 0, rad: r - 8, bright, bank, fwdOnly: false },
+        { key: 'pin:' + p.id, kind: 'pin', label: 'pin ' + p.teeth + 'T' + (tgt ? ' → ' + tgt.shape : ''), parts: [p.id], x: a.x + Math.cos(off) * (r - 8), y: a.y + Math.sin(off) * (r - 8), target: tgt ? tgt.id : null });
+    }
+    if (p.type === 'ratchet') {
+      const d = dirVal(p.dir, nat), f0 = 1900 * mat.mf;
+      const key = addBank(customSpec('rat:' + p.id, [f0, f0 * 2.76, f0 * 5.4, f0 * 8.93, 2600, 3400], [0.05, 0.03, 0.02, 0.012, 0.06, 0.06], [1, 0.6, 0.35, 0.2, 0.45, 0.3], panOf(p, a.x), 0.3 * volOf(p), mat.bright, { dry: 0.3 }));
+      addSource({ key: 'rat:' + p.id, kind: 'ratchet', rotor: ri, mult: p.teeth, teeth: p.teeth, offset: 0, sgn: d, cofs: 0, rad: r, bright: mat.bright, bank: key, fwdOnly: true },
+        { key: 'rat:' + p.id, kind: 'ratchet', label: 'ratchet ' + p.teeth + 'T', parts: [p.id], x: a.x, y: a.y - r });
+    }
+    if (p.type === 'cam') {
+      const d = dirVal(p.dir, nat), head = camHeadRest(p);
+      const tgt = resolveTarget(p, res, head, CFG.CAM_REACH);
+      if (tgt) targets.set(p.id, tgt.id);
+      addSource({ key: 'cam:' + p.id, kind: 'cam', rotor: ri, mult: p.lobes, teeth: p.lobes, offset: 0, sgn: d, cofs: 0.7, rad: CFG.CAM_R0, bright: tgt ? (MATERIALS[tgt.material] || mat).bright : 0.3, bank: tgt ? 'res:' + tgt.id : 'bench', fwdOnly: true, lift: p.lift, gain: 1.2 },
+        { key: 'cam:' + p.id, kind: 'cam', label: 'cam drop' + (tgt ? ' → ' + tgt.shape : ''), parts: [p.id], x: head.x, y: head.y, target: tgt ? tgt.id : null });
+    }
+  }
+  const escs = [], cams = [], springs = [];
+  for (const a of axles) {
+    for (const p of a.rotors) {
+      if (p.type === 'escape') {
+        const mat = MATERIALS[p.material] || MATERIALS.steel, r = rotorRadius(p);
+        const f0 = 2400 * (24 / r) * mat.mf * 1.4, pan = panOf(p, a.x), gn = 0.5 * volOf(p);
+        addBank(modalSpec('tick:' + p.id, 'disc', f0, mat, 0.30, pan, gn, { dry: 0.3 }));
+        addBank(modalSpec('tock:' + p.id, 'disc', f0 * (1 - 0.12 * p.contrast), mat, 0.30 + 0.3 * p.contrast, pan, gn, { dry: 0.3 }));
+        const src = addSource({ key: 'esc:' + p.id, kind: 'esc', rotor: rIndex.get(p.id), mult: 0, teeth: 0 },
+          { key: 'esc:' + p.id, kind: 'esc', label: 'escapement', parts: [p.id], x: a.x, y: a.y - r });
+        escs.push({ id: p.id, axle: a.idx, rotor: rIndex.get(p.id), Ne: p.teeth, beat: p.beat, Q: p.q, iso: p.iso, Afull: CFG.A_FULL, unlock: CFG.A_UNLOCK, natDir: engAxles[a.idx].nat, src });
+      }
+      if (p.type === 'cam') cams.push({ id: p.id, axle: a.idx, rotor: rIndex.get(p.id), lobes: p.lobes, lift: p.lift, F: p.spring, dir: dirVal(p.dir, engAxles[a.idx].nat) });
+    }
+    const d = a.drive;
+    if (d && d.type === 'spring') {
+      addBank(customSpec('wind:' + d.id, [2800, 2800 * 2.76, 2800 * 5.4, 3300], [0.04, 0.025, 0.015, 0.06], [1, 0.5, 0.3, 0.4], panOf(d, a.x), 0.3 * volOf(d), 0.9, { dry: 0.3 }));
+      springs.push({ id: d.id, axle: a.idx, W: d.turns * TAU, tfull: d.strength * 1e-3, dir: d.dir, src: -1 });
+    }
+  }
+  // strain + clunk banks per group (D19, D20); strain gets a timeline row when there is a drive or brake
+  groups.forEach((g, gi) => {
+    const gk = engGroups[gi].key;
+    let shoe = 'iron', x = 0, hasLoad = false, vol = 1, n = 0;
+    for (const ai of g) { const a = axles[ai]; x += a.x; n++; if (a.brake) { shoe = a.brake.shoe; vol = volOf(a.brake); } if (a.drive || a.brake) hasLoad = true; }
+    x /= Math.max(1, n);
+    const sm = shoe === 'wood' ? 0.8 : 1, t60 = shoe === 'wood' ? 0.15 : 0.25;
+    addBank(customSpec('strain:' + gk, [180, 260, 340, 470, 590, 720, 900].map(f => f * sm), [t60, t60, t60 * 0.9, t60 * 0.8, t60 * 0.7, t60 * 0.6, t60 * 0.5], [1, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3], panAuto(x), 0.5 * vol, 0.4, { envTau: 0.006, dry: 0.12 }));
+    addBank(modalSpec('clunk:' + gk, 'disc', 190, MATERIALS.iron, 0.4, panAuto(x), 0.6, { t60mult: 1.2, envTau: 0.002, dry: 0.3 }));
+    if (hasLoad) {
+      const a0 = axles[g[0]];
+      addSource({ key: 'strain:' + gk, kind: 'strain', group: gi, rotor: -1, mult: 0, teeth: 0 },
+        { key: 'strain:' + gk, kind: 'strain', label: 'strain', parts: a0.parts.map(p => p.id), x: a0.x, y: a0.y, group: gi });
+    }
+  });
+  for (const sp of springs) sp.src = sources.findIndex(s => s.kind === 'strain' && s.group === engAxles[sp.axle].group);
+  const hums = [];
+  for (const a of axles) { const d = a.drive; if (d && d.type === 'motor' && d.style === 'motor' && d.hum) hums.push({ axle: a.idx, level: 0.5 * Math.pow(10, d.humLevel / 20) * volOf(d), pan: panOf(d, a.x) }); }
+
+  const eng = {
+    ver: 0, seed: model.seed, friction: model.friction, pxm: CFG.PX_M, omegaMax: CFG.OMEGA_MAX, alphaHand: CFG.ALPHA_HAND,
+    grabHz: CFG.GRAB_HZ, flickAssist: CFG.FLICK_ASSIST, eta: CFG.ETA,
+    axles: engAxles, groups: engGroups, rotors, sources, banks, escs, cams, springs, hums,
+    init: extra.init || null, hints: extra.hints || [], macros: extra.macros || null,
+  };
+  const partAxle = new Map(); axles.forEach((a, i) => a.parts.forEach(p => partAxle.set(p.id, i)));
+  return { ok: true, eng, geo: { axles, meshes, groups, k, gid, res, rIndex, meta, targets, partAxle, engAxles } };
+}
+
+/* Phase hints so a newly placed or moved gear's teeth interleave with a partner that stayed put (F5). */
+function phaseHints(model, movedIds) {
+  const an = analyze(model); if (!an.ok) return [];
+  const moved = new Set(movedIds), hints = [], done = new Set();
+  for (const [ra, rb, A, B] of an.meshes) {
+    let mv = null, st = null, mA = null, sA = null;
+    if (moved.has(ra.id) && !moved.has(rb.id)) { mv = ra; st = rb; mA = A; sA = B; }
+    else if (moved.has(rb.id) && !moved.has(ra.id)) { mv = rb; st = ra; mA = B; sA = A; }
+    if (!mv || done.has(mv.id)) continue;
+    done.add(mv.id);
+    hints.push({ part: mv.id, partner: st.id, betaA: Math.atan2(mA.y - sA.y, mA.x - sA.x), NA: st.teeth, NB: mv.teeth });
+  }
+  return hints;
+}
+</script>
+<script>
+'use strict';
+/* =====================================================================
+   PRESETS  (stored as the same JSON the Save button writes)
+   ===================================================================== */
+function P(type, id, x, y, over) { return Object.assign(makePart(type, x, y, over), { id }); }
+function preset(name, desc, parts, o) {
+  const m = newModel(); m.parts = parts; o = o || {};
+  if (o.macros) Object.assign(m.macros, o.macros);
+  if (o.housing) m.master.housing = o.housing;
+  if (o.seed) m.seed = o.seed;
+  return { name, desc, json: serializeMachine(m, o.state || null) };
+}
+const PRESETS = [
+  preset('Two Gears 3:2', '12T and 18T with pins: a 3:2 polyrhythm', [
+    P('motor', 'p1', 0, 0, { style: 'crank', rpm: 180, cap: 0.2 }),
+    P('gear', 'p2', 0, 0, { teeth: 12, pins: 1 }),
+    P('gear', 'p3', 60, 0, { teeth: 18, pins: 1 }),
+    P('res', 'p4', 0, -62, { shape: 'bell', pitch: 1320, material: 'steel' }),
+    P('res', 'p5', 60, 74, { shape: 'plate', pitch: 520, material: 'brass' }),
+  ], { macros: { wear: 0.05 } }),
+  preset('Pocket Watch', 'Tiny train, 5 beats/s, slows as it runs down', [
+    P('spring', 'p1', 0, 0, { turns: 2.5, strength: 7 }),
+    P('gear', 'p2', 0, 0, { teeth: 40, material: 'brass' }),
+    P('gear', 'p3', 120, 0, { teeth: 20, material: 'steel' }),
+    P('gear', 'p4', 120, 0, { teeth: 32, layer: 1, material: 'brass' }),
+    P('gear', 'p5', 160, 69.28, { teeth: 8, layer: 1, material: 'steel' }),
+    P('escape', 'p6', 160, 69.28, { teeth: 15, beat: 5, q: 30, iso: 0.8, material: 'steel' }),
+  ], { macros: { wear: 0.05 }, housing: 'glass' }),
+  preset('Mantel Clock', 'Compound train, 2 beats/s, a bell every 15 s', [
+    P('spring', 'p1', 0, 0, { turns: 2.2, strength: 9 }),
+    P('gear', 'p2', 0, 0, { teeth: 36, material: 'brass' }),
+    P('gear', 'p3', 96, 0, { teeth: 12, material: 'brass' }),
+    P('gear', 'p4', 96, 0, { teeth: 30, layer: 1, pins: 1, material: 'brass' }),
+    P('gear', 'p5', 216, 0, { teeth: 30, layer: 1, material: 'brass' }),
+    P('escape', 'p6', 216, 0, { teeth: 30, beat: 2, q: 60, material: 'steel' }),
+    P('res', 'p7', 96, 92, { shape: 'bell', pitch: 660, material: 'brass', decay: 1.5 }),
+  ], { macros: { wear: 0.03 }, housing: 'wood' }),
+  preset('Factory Line', 'Four motor-driven machines at different tempos', [
+    P('motor', 'p1', -480, 0, { rpm: 90, cap: 0.6, hum: true, humLevel: -30 }),
+    P('gear', 'p2', -480, 0, { teeth: 20, pins: 2, material: 'iron' }),
+    P('gear', 'p3', -380, 0, { teeth: 30, pins: 1, material: 'steel' }),
+    P('res', 'p4', -480, -78, { shape: 'plate', pitch: 310, material: 'iron' }),
+    P('res', 'p5', -380, 92, { shape: 'box', pitch: 180, material: 'wood' }),
+    P('motor', 'p6', -170, 0, { rpm: 40, cap: 0.8, hum: true, humLevel: -30 }),
+    P('gear', 'p7', -170, 0, { teeth: 48, pins: 3, material: 'iron' }),
+    P('gear', 'p8', -42, 0, { teeth: 16, material: 'steel' }),
+    P('res', 'p9', -170, -132, { shape: 'plate', pitch: 420, material: 'steel' }),
+    P('motor', 'p10', 150, 0, { rpm: 150, cap: 0.6, hum: true, humLevel: -30 }),
+    P('gear', 'p11', 150, 0, { teeth: 10, material: 'steel' }),
+    P('gear', 'p12', 250, 0, { teeth: 40, pins: 1, material: 'iron' }),
+    P('ratchet', 'p13', 250, 0, { teeth: 24, layer: 1, material: 'steel' }),
+    P('res', 'p14', 250, 112, { shape: 'box', pitch: 240, material: 'wood' }),
+    P('motor', 'p15', 380, 0, { rpm: 300, cap: 0.4, hum: true, humLevel: -30 }),
+    P('gear', 'p16', 380, 0, { teeth: 12, material: 'steel' }),
+    P('gear', 'p17', 476, 0, { teeth: 36, pins: 2, material: 'iron' }),
+    P('res', 'p18', 476, -100, { shape: 'bell', pitch: 1760, material: 'steel' }),
+  ], { macros: { wear: 0.2 }, housing: 'steel' }),
+  preset('Bulkhead Door', 'Motor whine, ratchet, cam lock. Play it with Drive and Brake', [
+    P('motor', 'p1', 0, 0, { rpm: 50, cap: 1.2, hum: true, humLevel: -24 }),
+    P('brake', 'p2', 0, 0, { amount: 1, max: 2.5, shoe: 'iron' }),
+    P('gear', 'p3', 0, 0, { teeth: 60, material: 'iron' }),
+    P('gear', 'p4', 144, 0, { teeth: 12, material: 'steel' }),
+    P('ratchet', 'p5', 144, 0, { teeth: 16, layer: 1, material: 'steel' }),
+    P('gear', 'p6', -160, 0, { teeth: 20, material: 'iron' }),
+    P('cam', 'p7', -160, 0, { lobes: 1, lift: 22, layer: 1, side: -1, spring: 0.1, material: 'iron' }),
+    P('res', 'p8', -240, -80, { shape: 'plate', pitch: 240, material: 'iron' }),
+  ], { macros: { wear: 0.15 }, housing: 'steel' }),
+  preset('Spin-up', 'No motor: flick the big wheel and hear ticks become a whine', [
+    P('gear', 'p1', 0, 0, { teeth: 60, pins: 1, material: 'brass' }),
+    P('gear', 'p2', 144, 0, { teeth: 12, material: 'steel' }),
+    P('gear', 'p3', 144, 0, { teeth: 24, layer: 1, material: 'brass' }),
+    P('gear', 'p4', 180, -62.35, { teeth: 12, layer: 1, pins: 2, material: 'steel' }),
+    P('res', 'p5', 180, -122, { shape: 'bell', pitch: 2093, material: 'steel' }),
+    P('res', 'p6', 0, 152, { shape: 'plate', pitch: 392, material: 'brass' }),
+  ], { macros: { wear: 0.05 } }),
+];
+
+/* =====================================================================
+   IO  (save/load machines as JSON, WAV export)
+   ===================================================================== */
+function tidyNum(v) { return typeof v === 'number' && isFinite(v) ? +v.toPrecision(6) : v; }
+/* Fixed key order so a save -> load -> save round trip is byte-identical (AC14). */
+function serializeMachine(model, state) {
+  const out = { format: 'mechanism-synth', version: 1, seed: model.seed, friction: tidyNum(model.friction),
+    macros: { brake: tidyNum(model.macros.brake), drive: tidyNum(model.macros.drive), wear: tidyNum(model.macros.wear) },
+    master: { vol: tidyNum(model.master.vol), housing: model.master.housing }, parts: [] };
+  for (const p of model.parts) {
+    const q = {};
+    for (const key of PART_KEYS[p.type]) {
+      let v = p[key];
+      if (key === 'x' || key === 'y') v = round2(v); else v = tidyNum(v);
+      q[key] = v;
+    }
+    out.parts.push(q);
+  }
+  if (state) {
+    const wrap = x => x - TAU * Math.floor(x / TAU);
+    const st = { angles: {}, omegas: {}, wind: {}, pend: {} };
+    for (const p of model.parts) {
+      if (state.ang && state.ang[p.id] !== undefined) st.angles[p.id] = wrap(state.ang[p.id]);
+      if (state.om && state.om[p.id] !== undefined) st.omegas[p.id] = state.om[p.id];
+      if (state.wind && state.wind[p.id] !== undefined) st.wind[p.id] = state.wind[p.id];
+      if (state.pend && state.pend[p.id] !== undefined) { const e = state.pend[p.id]; st.pend[p.id] = { a: e.a, v: e.v, locked: e.locked, adv: e.adv, peak: e.peak }; }
+    }
+    out.state = st;
+  }
+  return JSON.stringify(out, null, 1);
+}
+/* Parse and validate a machine file; unknown keys are dropped, missing ones defaulted. */
+function parseMachine(text) {
+  const o = typeof text === 'string' ? JSON.parse(text) : cloneModel(text);
+  if (!o || o.format !== 'mechanism-synth') throw new Error('Not a Mechanism Synth file');
+  if (o.version !== 1) throw new Error('Unsupported file version ' + o.version);
+  const m = newModel();
+  if (typeof o.seed === 'number') m.seed = o.seed;
+  if (typeof o.friction === 'number') m.friction = o.friction;
+  if (o.macros) for (const k of ['brake', 'drive', 'wear']) if (typeof o.macros[k] === 'number') m.macros[k] = o.macros[k];
+  if (o.master) { if (typeof o.master.vol === 'number') m.master.vol = o.master.vol; if (o.master.housing) m.master.housing = o.master.housing; }
+  const seen = new Set();
+  for (const p of (o.parts || [])) {
+    if (!PART_DEFAULTS[p.type]) throw new Error('Unknown part type ' + p.type);
+    if (!p.id || seen.has(p.id)) throw new Error('Missing or duplicate part id');
+    seen.add(p.id);
+    const q = makePart(p.type, +p.x || 0, +p.y || 0);
+    for (const key of PART_KEYS[p.type]) if (p[key] !== undefined) q[key] = p[key];
+    q.id = String(p.id);
+    m.parts.push(q);
+  }
+  let state = null;
+  if (o.state) state = { ang: o.state.angles || {}, om: o.state.omegas || {}, wind: o.state.wind || {}, pend: o.state.pend || {} };
+  return { model: m, state };
+}
+function stateToInit(state) { return state ? { angles: state.ang, omegas: state.om, wind: state.wind, pend: state.pend } : null; }
+
+function encodeWav(chunksL, chunksR, sr) {
+  let n = 0; for (const c of chunksL) n += c.length;
+  const buf = new ArrayBuffer(44 + n * 4), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 4, true);
+  let o = 44;
+  for (let c = 0; c < chunksL.length; c++) {
+    const L = chunksL[c], R = chunksR[c];
+    for (let i = 0; i < L.length; i++) {
+      v.setInt16(o, Math.round(clamp(L[i], -1, 1) * 32767), true);
+      v.setInt16(o + 2, Math.round(clamp(R[i], -1, 1) * 32767), true); o += 4;
+    }
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function stamp() { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
+
+/* Offline, deterministic render for tests (D28). actions: [{t, type, ...}] in seconds. */
+function renderOffline(json, seconds, actions, opts) {
+  opts = opts || {};
+  const { model, state } = parseMachine(json);
+  if (opts.edit) opts.edit(model);
+  const comp = compile(model, { init: stateToInit(state), macros: model.macros });
+  if (!comp.ok) throw new Error('Invalid machine: ' + comp.reason);
+  const lib = ENGINE_FACTORY(), sr = opts.sr || CFG.SAMPLE_RATE_TEST;
+  const eng = new lib.Engine(sr), master = new lib.Master(sr);
+  eng.logAll = true; eng.silent = !!opts.silent; comp.eng.ver = 1; eng.load(comp.eng, true);
+  master.vol = model.master.vol;
+  const N = Math.round(seconds * sr), B = 128;
+  const L = new Float32Array(N), R = new Float32Array(N), tl = new Float32Array(B), tr = new Float32Array(B);
+  const acts = (actions || []).slice().sort((a, b) => a.t - b.t);
+  let ai = 0, nextTrace = 0; const trace = [], traceDt = opts.traceDt || 0.01;
+  const t0 = performance.now();
+  for (let s = 0; s < N; s += B) {
+    const tNow = s / sr;
+    while (ai < acts.length && acts[ai].t <= tNow + 1e-9) {
+      const a = acts[ai++];
+      if (a.type === 'edit') { a.fn(model); const c2 = compile(model, { hints: a.hints || [] }); if (c2.ok) { c2.eng.ver = 2; eng.load(c2.eng, false); } }
+      else eng.handle(a);
+    }
+    const n = Math.min(B, N - s); tl.fill(0); tr.fill(0);
+    eng.process(tl, tr, n);
+    master.process(tl, tr, L.subarray(s, s + n), R.subarray(s, s + n), n);
+    if (opts.trace && tNow >= nextTrace) {
+      nextTrace += traceDt;
+      const st = eng.captureState(), g = eng.groups.map(x => ({ stalled: x.stalled, s: x.s, rho: x.rho, omega: x.omega }));
+      trace.push({ t: tNow, om: st.om, wind: st.wind, pend: eng.escs.map(e => ({ a: e.a, locked: e.locked })), groups: g });
+    }
+  }
+  return { sr, events: eng.log, left: L, right: R, preMax: master.preMax, nonFinite: master.nonFinite, nanCount: eng.nanCount,
+    clamped: master.clamped, trace, sources: comp.geo.meta.map(m => m.key), comp, ms: performance.now() - t0, final: eng.captureState(), engine: eng };
+}
+</script>
+<script>
+'use strict';
+/* =====================================================================
+   UI STATE
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const app = {
+  model: newModel(), comp: null, ver: 0, compByVer: new Map(), sel: null, tool: 'build',
+  view: { x: 0, y: 0, z: 1 }, undo: [], redo: [], dirty: false, lastEditKey: null, lastEditAt: 0,
+  live: { ang: new Map(), om: new Map(), axA: new Map(), axW: new Map(), gflag: new Map(), strain: new Map(), wind: new Map(), pend: new Map(), cam: new Map(), rate: new Map() },
+  snapT: 0, snapWall: 0, audio: null, local: null, status: 'off', starting: false, running: true,
+  drag: null, hover: null, wobble: null, flash: new Map(), tl: [], tlScroll: 0,
+  recording: false, recL: [], recR: [], recFrames: 0, recStartWall: 0, lastWav: null,
+  meter: { pl: 0, pr: 0, rl: 0, rr: 0, clipAt: -1e9 }, midi: { access: null, learn: false, cc: null },
+  pendingState: new Map(), stateReq: 0, initState: null, toastTimer: 0, autosaveDirty: false,
+};
+const reducedMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* =====================================================================
+   ENGINE LINK  (AudioWorklet when available, otherwise a silent main-thread engine)
+   ===================================================================== */
+function engineSend(m) {
+  if (app.audio) app.audio.eng.port.postMessage(m);
+  else if (app.local) app.local.handle(m);
+}
+function applyModel(reset, hints, init) {
+  const comp = compile(app.model, { hints: hints || [], init: init || null, macros: reset ? app.model.macros : null });
+  if (!comp.ok) { toast(comp.reason, true); return false; }
+  comp.eng.ver = ++app.ver; app.comp = comp; app.compByVer.set(comp.eng.ver, comp);
+  for (const v of app.compByVer.keys()) if (v < app.ver - 4) app.compByVer.delete(v);
+  engineSend({ type: 'load', c: comp.eng, reset: !!reset });
+  if (reset) engineSend({ type: 'macro', v: Object.assign({}, app.model.macros) });
+  renderInspector();
+  return true;
+}
+function startLocalEngine() {
+  const lib = ENGINE_FACTORY();
+  app.local = new lib.Engine(48000); app.local.silent = true;
+  app.localBuf = [new Float32Array(128), new Float32Array(128)];
+  app.localAcc = 0; app.localLast = performance.now();
+}
+function tickLocal(now) {
+  const e = app.local; if (!e || app.audio) return;
+  let dt = Math.min(0.1, (now - app.localLast) / 1000); app.localLast = now;
+  app.localAcc += dt * e.sr;
+  while (app.localAcc >= 128) { e.process(app.localBuf[0], app.localBuf[1], 128); app.localAcc -= 128; }
+  const s = e.snapshot(); if (s) onSnap(s);
+}
+async function startAudio() {
+  if (app.audio || app.starting) return;
+  app.starting = true; setStatus('starting', '');
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error('no Web Audio');
+    const ctx = new AC({ latencyHint: 'interactive' });
+    if (!ctx.audioWorklet) throw new Error('this browser lacks AudioWorklet');
+    const src = '(' + WORKLET_MAIN.toString() + ')((' + ENGINE_FACTORY.toString() + ')());';
+    const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+    try { await ctx.audioWorklet.addModule(url); }
+    catch (e1) { await ctx.audioWorklet.addModule('data:application/javascript;base64,' + btoa(unescape(encodeURIComponent(src)))); }
+    const eng = new AudioWorkletNode(ctx, 'ms-engine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    const master = new AudioWorkletNode(ctx, 'ms-master', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit' });
+    const dry = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver();
+    conv.normalize = false;
+    eng.connect(dry); dry.connect(master); eng.connect(conv); conv.connect(wet); wet.connect(master); master.connect(ctx.destination);
+    eng.port.onmessage = ev => onEngineMsg(ev.data);
+    master.port.onmessage = ev => onMasterMsg(ev.data);
+    // hand the silent engine's state over so the machine does not jump
+    const carried = app.local ? app.local.captureState() : null;
+    app.audio = { ctx, eng, master, dry, wet, conv };
+    app.local = null;
+    setHousing(app.model.master.housing);
+    master.port.postMessage({ type: 'vol', v: app.model.master.vol });
+    await ctx.resume();
+    applyModel(true, [], carried ? { angles: carried.ang, omegas: carried.om, wind: carried.wind, pend: carried.pend } : stateToInit(app.initState));
+    engineSend({ type: 'run', on: app.running });
+    setStatus('worklet', 'ok');
+  } catch (err) {
+    setStatus('no audio', 'bad');
+    toast('Sound is unavailable (' + err.message + '). The bench still runs silently.', true);
+  }
+  app.starting = false;
+}
+function setStatus(text, cls) { const el = $('status'); el.textContent = 'engine: ' + text; el.className = cls || ''; app.status = text; }
+function onEngineMsg(m) {
+  if (m.type === 'snap') onSnap(m);
+  else if (m.type === 'state') { const r = app.pendingState.get(m.id); if (r) { app.pendingState.delete(m.id); r(m.s); } }
+}
+function requestState() {
+  if (app.audio) return new Promise(res => { const id = ++app.stateReq; app.pendingState.set(id, res); app.audio.eng.port.postMessage({ type: 'getState', id }); setTimeout(() => { if (app.pendingState.has(id)) { app.pendingState.delete(id); res(null); } }, 500); });
+  return Promise.resolve(app.local ? app.local.captureState() : null);
+}
+function onSnap(s) {
+  const comp = app.compByVer.get(s.ver); if (!comp) return;
+  const L = app.live, e = comp.eng, now = performance.now();
+  app.snapT = s.t; app.snapWall = now;
+  e.rotors.forEach((r, i) => { L.ang.set(r.id, s.ang[i]); L.om.set(r.id, s.om[i]); });
+  e.axles.forEach((a, i) => { for (const pid of a.partIds) { L.axA.set(pid, s.axA[i]); L.axW.set(pid, s.axW[i]); L.gflag.set(pid, s.gs[a.group]); L.strain.set(pid, s.st[a.group]); } });
+  e.springs.forEach((sp, i) => L.wind.set(sp.id, s.wind[i]));
+  e.escs.forEach((es, i) => L.pend.set(es.id, s.pend[i]));
+  e.cams.forEach((cm, i) => L.cam.set(cm.id, s.cam[i]));
+  e.sources.forEach((src, i) => L.rate.set(src.key, s.rate[i]));
+  for (const ev of s.ev) {
+    const src = e.sources[ev.s]; if (!src) continue;
+    const delay = Math.max(0, ev.t - s.t) * 1000;
+    const f = app.flash.get(src.key);
+    if (!f || f.t < now) app.flash.set(src.key, { t: now + delay, l: ev.l });
+    app.tl.push({ t: ev.t, key: src.key, l: ev.l, k: ev.k });
+  }
+  const cut = s.t - 4.5; let i = 0; while (i < app.tl.length && app.tl[i].t < cut) i++;
+  if (i > 0) app.tl.splice(0, i);
+  if (app.tl.length > 6000) app.tl.splice(0, app.tl.length - 6000);
+}
+function engineTime() { return app.snapT + Math.min(0.15, (performance.now() - app.snapWall) / 1000); }
+function liveAngle(id) { const a = app.live.ang.get(id); if (a === undefined) return 0; return a + (app.live.om.get(id) || 0) * Math.min(0.1, (performance.now() - app.snapWall) / 1000); }
+function liveAxAngle(id) { const a = app.live.axA.get(id); if (a === undefined) return 0; return a + (app.live.axW.get(id) || 0) * Math.min(0.1, (performance.now() - app.snapWall) / 1000); }
+
+/* =====================================================================
+   RENDER
+   ===================================================================== */
+const bench = $('bench'), bctx = bench.getContext('2d');
+const tlc = $('timeline'), tctx = tlc.getContext('2d');
+const meterC = $('meter'), mctx = meterC.getContext('2d');
+let DPR = window.devicePixelRatio || 1;
+function fitCanvas(c) { const r = c.getBoundingClientRect(); DPR = window.devicePixelRatio || 1; const w = Math.max(1, Math.round(r.width * DPR)), h = Math.max(1, Math.round(r.height * DPR)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return { w: r.width, h: r.height }; }
+function toBench(cx, cy) { const r = bench.getBoundingClientRect(), v = app.view; return { x: (cx - r.left - r.width / 2) / v.z + v.x, y: (cy - r.top - r.height / 2) / v.z + v.y }; }
+function overBench(cx, cy) { const r = bench.getBoundingClientRect(); return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom; }
+
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16); let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  if (f >= 1) { r += (255 - r) * (f - 1); g += (255 - g) * (f - 1); b += (255 - b) * (f - 1); } else { r *= f; g *= f; b *= f; }
+  return 'rgb(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ')';
+}
+const pathCache = new Map();
+function gearPath(N) {
+  const key = 'g' + N; if (pathCache.has(key)) return pathCache.get(key);
+  const r = 2 * N, ro = r + 3.6, rr = r - 4.4, h = TAU / N, p = new Path2D();
+  for (let i = 0; i < N; i++) {
+    const a = i * h, pts = [[rr, a - 0.5 * h], [rr, a - 0.34 * h], [ro, a - 0.17 * h], [ro, a + 0.17 * h], [rr, a + 0.34 * h]];
+    pts.forEach(([rad, ang], j) => { const x = Math.cos(ang) * rad, y = Math.sin(ang) * rad; if (i === 0 && j === 0) p.moveTo(x, y); else p.lineTo(x, y); });
+  }
+  p.closePath(); pathCache.set(key, p); return p;
+}
+function sawPath(N, depth, dir) {
+  const key = 's' + N + ':' + depth + ':' + dir; if (pathCache.has(key)) return pathCache.get(key);
+  const r = 2 * N, ro = r + 3, rr = r - depth, h = TAU / N, p = new Path2D();
+  for (let i = 0; i < N; i++) {
+    const a = i * h;
+    const pts = dir > 0 ? [[rr, a], [ro, a + 0.8 * h], [rr + depth * 0.3, a + 0.9 * h]] : [[rr + depth * 0.3, a + 0.1 * h], [ro, a + 0.2 * h], [rr, a + h]];
+    pts.forEach(([rad, ang], j) => { const x = Math.cos(ang) * rad, y = Math.sin(ang) * rad; if (i === 0 && j === 0) p.moveTo(x, y); else p.lineTo(x, y); });
+  }
+  p.closePath(); pathCache.set(key, p); return p;
+}
+function camPath(lobes, lift, dir) {
+  const key = 'c' + lobes + ':' + lift + ':' + dir; if (pathCache.has(key)) return pathCache.get(key);
+  const p = new Path2D(), n = 180;
+  for (let i = 0; i <= n; i++) {
+    const psi = i / n * TAU;
+    // follower sits at world angle -pi/2, so local angle psi meets it when theta = -pi/2 - psi
+    const x = dir * (-Math.PI / 2 - psi) * lobes / TAU, u = x - Math.floor(x);
+    const h = u < 0.7 ? lift * 0.5 * (1 - Math.cos(Math.PI * u / 0.7)) : 0;
+    const rad = CFG.CAM_R0 + h; const X = Math.cos(psi) * rad, Y = Math.sin(psi) * rad;
+    if (i === 0) p.moveTo(X, Y); else p.lineTo(X, Y);
+  }
+  p.closePath(); pathCache.set(key, p); return p;
+}
+function matColor(p) { return (MATERIALS[p.material] || MATERIALS.brass).color; }
+
+function drawRotor(ctx, p, x, y, ang, dim, opts) {
+  opts = opts || {};
+  const col = opts.color || matColor(p), f = dim ? 0.62 : 1, r = rotorRadius(p);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+  let path;
+  if (p.type === 'gear') path = gearPath(p.teeth);
+  else if (p.type === 'escape') path = sawPath(p.teeth, 6, 1);
+  else if (p.type === 'ratchet') path = sawPath(p.teeth, 5, opts.dir || 1);
+  else path = camPath(p.lobes, p.lift, opts.dir || 1);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r + 4);
+  g.addColorStop(0, shade(col, 1.25 * f)); g.addColorStop(1, shade(col, 0.72 * f));
+  ctx.fillStyle = g; ctx.fill(path);
+  ctx.lineWidth = 1; ctx.strokeStyle = opts.stroke || shade(col, 0.45 * f); ctx.stroke(path);
+  // spoke windows show rotation
+  if (p.type !== 'cam' && r > 28) {
+    const n = p.type === 'escape' ? 4 : r > 70 ? 6 : 5, ri = Math.max(9, r * 0.28), ro = r - 9;
+    ctx.fillStyle = 'rgba(20,17,13,' + (dim ? 0.55 : 0.5) + ')';
+    for (let i = 0; i < n; i++) {
+      const a0 = i * TAU / n + 0.32, a1 = (i + 1) * TAU / n - 0.32;
+      ctx.beginPath(); ctx.arc(0, 0, ro, a0, a1); ctx.arc(0, 0, ri, a1, a0, true); ctx.closePath(); ctx.fill();
+    }
+  } else if (p.type !== 'cam') {
+    ctx.fillStyle = 'rgba(20,17,13,0.5)'; ctx.beginPath(); ctx.arc(r * 0.5, 0, Math.max(2, r * 0.13), 0, TAU); ctx.fill();
+  }
+  if (p.type === 'gear' && p.pins > 0) {
+    for (let j = 0; j < p.pins; j++) { const a = j * TAU / p.pins; ctx.beginPath(); ctx.arc(Math.cos(a) * (r - 8), Math.sin(a) * (r - 8), 3.2, 0, TAU); ctx.fillStyle = shade('#d8dde2', f); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.stroke(); }
+  }
+  ctx.beginPath(); ctx.arc(0, 0, 5, 0, TAU); ctx.fillStyle = shade('#2a251e', 1); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 2, 0, TAU); ctx.fillStyle = shade(col, 1.3 * f); ctx.fill();
+  ctx.restore();
+}
+function drawGlow(ctx, x, y, rad, alpha) {
+  if (alpha <= 0.01) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+  g.addColorStop(0, 'rgba(255,241,194,' + Math.min(1, alpha) + ')'); g.addColorStop(1, 'rgba(255,241,194,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
+}
+function flashAlpha(key) {
+  const rate = app.live.rate.get(key) || 0;
+  if (rate > 25) return 0.35 + 0.15 * Math.min(1, rate / 200);
+  const f = app.flash.get(key); if (!f) return 0;
+  const age = performance.now() - f.t; if (age < 0) return 0;
+  return age > 90 ? 0 : Math.min(1, 0.4 + f.l) * (1 - age / 90);
+}
+function drawRes(ctx, p, glow, ghost) {
+  const r = resRadius(p), col = matColor(p);
+  ctx.save(); ctx.translate(p.x, p.y);
+  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.4, 2, 0, 0, r);
+  g.addColorStop(0, shade(col, 1.35)); g.addColorStop(1, shade(col, 0.65));
+  ctx.fillStyle = g; ctx.strokeStyle = shade(col, 0.4); ctx.lineWidth = 1.2;
+  if (p.shape === 'bell') {
+    ctx.beginPath(); ctx.moveTo(-r, r * 0.55); ctx.quadraticCurveTo(-r * 0.75, -r * 0.2, -r * 0.42, -r * 0.72); ctx.quadraticCurveTo(0, -r * 1.05, r * 0.42, -r * 0.72);
+    ctx.quadraticCurveTo(r * 0.75, -r * 0.2, r, r * 0.55); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, r * 0.62, 3.5, 0, TAU); ctx.fillStyle = shade(col, 0.5); ctx.fill();
+  } else if (p.shape === 'plate') {
+    ctx.beginPath(); ctx.roundRect(-r, -r * 0.42, 2 * r, r * 0.84, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.arc(-r * 0.7, 0, 2.5, 0, TAU); ctx.arc(r * 0.7, 0, 2.5, 0, TAU); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.roundRect(-r, -r, 2 * r, 2 * r, 3); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.32, 0, TAU); ctx.fillStyle = 'rgba(15,12,9,.75)'; ctx.fill();
+  }
+  ctx.restore();
+  if (!ghost) drawGlow(ctx, p.x, p.y, r + 10, glow * 0.7);
+}
+function drawGrid(ctx, W, H) {
+  const v = app.view, step = v.z < 0.5 ? 40 : 20;
+  const x0 = v.x - W / 2 / v.z, x1 = v.x + W / 2 / v.z, y0 = v.y - H / 2 / v.z, y1 = v.y + H / 2 / v.z;
+  ctx.fillStyle = 'rgba(236,228,214,0.09)';
+  const s = 1.3 / v.z;
+  for (let x = Math.floor(x0 / step) * step; x <= x1; x += step) for (let y = Math.floor(y0 / step) * step; y <= y1; y += step) ctx.fillRect(x - s / 2, y - s / 2, s, s);
+}
+
+function drawBench() {
+  const { w: W, h: H } = fitCanvas(bench), ctx = bctx, v = app.view;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#1d1a16'; ctx.fillRect(0, 0, W, H);
+  const lamp = ctx.createRadialGradient(W * 0.5, H * 0.3, 40, W * 0.5, H * 0.45, Math.max(W, H) * 0.8);
+  lamp.addColorStop(0, 'rgba(255,205,140,0.08)'); lamp.addColorStop(1, 'rgba(0,0,0,0.38)');
+  ctx.fillStyle = lamp; ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(DPR * v.z, 0, 0, DPR * v.z, DPR * (W / 2 - v.x * v.z), DPR * (H / 2 - v.y * v.z));
+  drawGrid(ctx, W, H);
+  const comp = app.comp; if (!comp) return;
+  const geo = comp.geo, L = app.live, moving = movingIdSet();
+  const axles = geo.axles;
+  // hubs and back layer, then front
+  for (const layer of [1, 0]) {
+    for (const a of axles) {
+      for (const p of a.rotors) {
+        if (p.layer !== layer || moving.has(p.id)) continue;
+        const nat = geo.engAxles[a.idx].nat;
+        const flag = L.gflag.get(p.id) || 0, strain = L.strain.get(p.id) || 0;
+        let stroke = null;
+        if (flag & 1) stroke = '#d9573f'; else if (strain > 0.25) stroke = 'rgba(217,87,63,' + strain + ')';
+        drawRotor(ctx, p, a.x, a.y, liveAngle(p.id), layer === 1, { stroke, dir: p.type === 'ratchet' ? dirVal(p.dir, nat) : p.type === 'cam' ? dirVal(p.dir, nat) : 1 });
+        if (flag & 1) { ctx.strokeStyle = '#d9573f'; ctx.lineWidth = 2 / v.z; ctx.beginPath(); ctx.arc(a.x, a.y, rotorOuter(p) + 3, 0, TAU); ctx.stroke(); }
+      }
+    }
+  }
+  for (const a of axles) if (!a.rotors.length && !a.parts.some(p => moving.has(p.id))) { ctx.fillStyle = '#3a332a'; ctx.beginPath(); ctx.arc(a.x, a.y, 9, 0, TAU); ctx.fill(); ctx.strokeStyle = '#5d5a55'; ctx.stroke(); }
+  // attachments and mechanisms
+  for (const a of axles) {
+    if (a.parts.some(p => moving.has(p.id))) continue;
+    const front = a.rotors.length ? a.rotors[0] : null, outer = a.outer || 10;
+    if (a.drive && a.drive.type === 'spring') drawSpring(ctx, a, front);
+    if (a.drive && a.drive.type === 'motor') drawMotor(ctx, a, a.drive);
+    if (a.brake) drawBrake(ctx, a, a.brake, outer);
+    for (const p of a.rotors) {
+      if (p.type === 'escape') drawPendulum(ctx, p);
+      if (p.type === 'cam') drawFollower(ctx, p, geo.engAxles[a.idx].nat);
+      if (p.type === 'ratchet') drawPawl(ctx, p, a, geo.engAxles[a.idx].nat);
+    }
+  }
+  // strike links
+  ctx.setLineDash([4 / v.z, 4 / v.z]); ctx.lineWidth = 1 / v.z; ctx.strokeStyle = 'rgba(224,178,90,0.45)';
+  for (const m of geo.meta) if (m.target) { const t = app.model.parts.find(p => p.id === m.target); if (t && !moving.has(t.id)) { ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(t.x, t.y); ctx.stroke(); } }
+  ctx.setLineDash([]);
+  // resonators with glow from strikes
+  for (const r of geo.res) {
+    if (moving.has(r.id)) continue;
+    let glow = 0; for (const m of geo.meta) if (m.target === r.id) glow = Math.max(glow, flashAlpha(m.key));
+    drawRes(ctx, r, glow);
+  }
+  // contact flashes
+  for (const m of geo.meta) {
+    if (m.kind === 'strain') continue;
+    drawGlow(ctx, m.x, m.y, m.kind === 'mesh' ? 12 : 14, flashAlpha(m.key));
+  }
+  // labels
+  ctx.font = (11 / v.z).toFixed(2) + 'px ui-monospace, Menlo, Consolas, monospace';   // constant on screen
+  ctx.save(); ctx.textAlign = 'center';
+  for (const a of axles) {
+    if (!a.rotors.length && !a.drive) continue;
+    if (a.parts.some(p => moving.has(p.id))) continue;
+    const id = a.parts[0].id, w = L.axW.get(id) || 0, outer = a.outer || 10;
+    const esc = a.rotors.find(p => p.type === 'escape');
+    const label = esc ? esc.beat.toFixed(1) + ' beat/s' : (w / TAU).toFixed(2) + ' r/s';
+    const ly = a.y + outer + 13 / v.z + (esc ? pendGeom(esc).L - 2 * esc.teeth : 0);
+    ctx.fillStyle = (L.gflag.get(id) & 1) ? '#d9573f' : 'rgba(163,152,134,0.95)';
+    ctx.fillText(label, a.x, ly);
+  }
+  // mesh rate on hover
+  if (app.hover && app.hover.part) {
+    for (const m of geo.meta) if (m.kind === 'mesh' && m.parts.includes(app.hover.part)) {
+      const r = L.rate.get(m.key) || 0; ctx.fillStyle = '#e0b25a'; ctx.fillText(r.toFixed(r < 10 ? 1 : 0) + '/s', m.x, m.y - 10 / v.z);
+    }
+  }
+  ctx.restore();
+  // selection ring
+  const sp = app.sel && app.model.parts.find(p => p.id === app.sel);
+  if (sp && !moving.has(sp.id)) {
+    ctx.strokeStyle = '#e0b25a'; ctx.lineWidth = 1.5 / v.z; ctx.setLineDash([5 / v.z, 4 / v.z]);
+    ctx.beginPath(); ctx.arc(sp.x, sp.y, selRadius(sp) + 6, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  }
+  drawGhost(ctx);
+}
+function selRadius(p) {
+  if (ROTOR_TYPES.has(p.type)) return rotorOuter(p);
+  if (p.type === 'res') return resRadius(p);
+  const a = app.comp && app.comp.geo.axles[app.comp.geo.partAxle.get(p.id)];
+  if (p.type === 'brake' && a) return 10;
+  return 16;
+}
+function drawSpring(ctx, a, front) {
+  const p = a.drive, R = front ? clamp(rotorRadius(front) * 0.45, 12, 26) : 22;
+  const wind = app.live.wind.has(p.id) ? app.live.wind.get(p.id) : 1;
+  const x = a.x, y = a.y, ang = liveAxAngle(p.id);
+  ctx.save(); ctx.translate(x, y);
+  if (!front) { ctx.fillStyle = '#4a3f30'; ctx.beginPath(); ctx.arc(0, 0, R + 3, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = 'rgba(25,21,16,0.85)'; ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+  ctx.rotate(ang);
+  ctx.strokeStyle = '#c9d0d6'; ctx.lineWidth = 1.1; ctx.beginPath();
+  const turns = 3 + wind * 3, r0 = 3, r1 = R - 2;
+  for (let i = 0; i <= 120; i++) { const t = i / 120, th = t * turns * TAU, rr = r0 + (r1 - r0) * Math.pow(t, 0.6 + wind * 0.9); const X = Math.cos(th) * rr, Y = Math.sin(th) * rr; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); }
+  ctx.stroke(); ctx.restore();
+  ctx.lineWidth = 3; ctx.strokeStyle = wind < 0.15 ? '#d9573f' : '#e0b25a';
+  ctx.beginPath(); ctx.arc(x, y, R + 4, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(wind, 0, 1)); ctx.stroke();
+  // wind direction hint
+  if (app.tool === 'play' && app.hover && app.hover.kind === 'wind' && app.hover.part === p.id) {
+    ctx.strokeStyle = 'rgba(224,178,90,0.8)'; ctx.lineWidth = 1.5; const d = -p.dir;
+    ctx.beginPath(); ctx.arc(x, y, R + 10, -1.2, 0.6, d < 0); ctx.stroke();
+  }
+}
+function drawMotor(ctx, a, m) {
+  const ang = liveAxAngle(m.id);
+  if (m.style === 'crank') {
+    ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(ang);
+    ctx.fillStyle = '#7d766b'; ctx.strokeStyle = '#2a251e'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(-4, -4, 38, 8, 4); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(32, 0, 6.5, 0, TAU); ctx.fillStyle = '#8a5a33'; ctx.fill(); ctx.stroke();
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#26221c'; ctx.strokeStyle = '#9aa3ab'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(a.x, a.y, 11, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(ang); ctx.strokeStyle = '#e0b25a';
+    for (let i = 0; i < 3; i++) { ctx.rotate(TAU / 3); ctx.beginPath(); ctx.moveTo(3, 0); ctx.lineTo(8, 0); ctx.stroke(); }
+    ctx.restore();
+  }
+}
+function brakePos(a) { const o = (a.outer || 10) + 7; return { x: a.x + Math.cos(2.36) * o, y: a.y + Math.sin(2.36) * o }; }
+function drawBrake(ctx, a, b, outer) {
+  const press = b.amount * app.model.macros.brake, o = outer + 6 - press * 3;
+  ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(2.36);
+  ctx.fillStyle = b.shoe === 'wood' ? '#8a5a33' : '#6a665f'; ctx.strokeStyle = '#1a1611'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0, 0, o + 7, -0.32, 0.32); ctx.arc(0, 0, o, 0.32, -0.32, true); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = press > 0.02 ? '#d9573f' : '#5d5a55'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(o + 7, 0); ctx.lineTo(o + 18, 0); ctx.stroke();
+  ctx.restore();
+}
+function drawPendulum(ctx, p) {
+  const g = pendGeom(p), a = app.live.pend.has(p.id) ? app.live.pend.get(p.id) : CFG.A_FULL;
+  const bx = g.px + Math.sin(a) * g.L, by = g.py + Math.cos(a) * g.L, r = 2 * p.teeth;
+  ctx.save();
+  // anchor with two pallets, rocking with the pendulum
+  ctx.translate(g.px, g.py); ctx.rotate(-a * 0.6);
+  ctx.strokeStyle = '#9aa3ab'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  const s = Math.min(0.9, 7 / p.teeth + 0.25);
+  ctx.beginPath(); ctx.moveTo(Math.sin(-s) * (r + 6), Math.cos(-s) * 14 + 4); ctx.lineTo(0, 0); ctx.lineTo(Math.sin(s) * (r + 6), Math.cos(s) * 14 + 4); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = '#b5a68a'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(g.px, g.py); ctx.lineTo(bx, by); ctx.stroke();
+  const gr = ctx.createRadialGradient(bx - 3, by - 3, 1, bx, by, g.bob); gr.addColorStop(0, '#f2d58f'); gr.addColorStop(1, '#8a6420');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(bx, by, g.bob, 0, TAU); ctx.fill(); ctx.strokeStyle = '#3a2c12'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.fillStyle = '#2a251e'; ctx.beginPath(); ctx.arc(g.px, g.py, 3, 0, TAU); ctx.fill();
+}
+function drawFollower(ctx, p) {
+  const h = app.live.cam.get(p.id) || 0, head = camHeadRest(p);
+  const cy = p.y - CFG.CAM_R0 - h, top = cy - 14;
+  ctx.strokeStyle = '#9aa3ab'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(p.x, cy); ctx.lineTo(p.x, top); ctx.lineTo(head.x, head.y - h - 0); ctx.stroke();
+  ctx.fillStyle = '#5d5a55'; ctx.beginPath(); ctx.arc(p.x, cy, 3.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#6a665f'; ctx.strokeStyle = '#1a1611'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(head.x - 7, head.y - h - 5, 14, 10, 2); ctx.fill(); ctx.stroke();
+}
+function drawPawl(ctx, p, a, nat) {
+  const r = 2 * p.teeth, dir = dirVal(p.dir, nat);
+  const c = (liveAngle(p.id) * p.teeth / TAU) * dir, lift = (c - Math.floor(c)) * 3;
+  const px = a.x - dir * (r * 0.55 + 10), py = a.y - r - 10, tx = a.x, ty = a.y - r - 1 - lift;
+  ctx.strokeStyle = '#c9d0d6'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(tx, ty); ctx.stroke();
+  ctx.fillStyle = '#2a251e'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+}
+
+/* =====================================================================
+   UI: hit testing, dragging, snapping
+   ===================================================================== */
+function movingIdSet() { const d = app.drag; return d && (d.kind === 'move') && d.started ? new Set(d.ids) : new Set(); }
+function axleOf(id) { const g = app.comp && app.comp.geo; if (!g) return null; const i = g.partAxle.get(id); return i === undefined ? null : g.axles[i]; }
+function hitTest(p) {
+  const geo = app.comp && app.comp.geo; if (!geo) return null;
+  for (const r of geo.res) if (dist(r, p) <= resRadius(r) + 2) return { kind: 'res', part: r.id };
+  for (const a of geo.axles) for (const r of a.rotors) if (r.type === 'escape') {
+    const g = pendGeom(r), an = app.live.pend.get(r.id) || 0; const b = { x: g.px + Math.sin(an) * g.L, y: g.py + Math.cos(an) * g.L };
+    if (dist(b, p) <= g.bob + 4) return { kind: 'bob', part: r.id, axle: a };
+  }
+  for (const a of geo.axles) if (a.brake && dist(brakePos(a), p) <= 11) return { kind: 'brake', part: a.brake.id, axle: a };
+  for (const a of geo.axles) {
+    if (!a.drive) continue;
+    const front = a.rotors[0];
+    const hubR = a.drive.type === 'spring' ? (front ? clamp(rotorRadius(front) * 0.45, 12, 26) : 24) : 13;
+    if (dist(a, p) <= hubR) return { kind: a.drive.type === 'spring' ? 'wind' : 'drive', part: a.drive.id, axle: a, rotor: front ? front.id : null };
+    if (a.drive.type === 'motor' && a.drive.style === 'crank') {
+      const ang = liveAxAngle(a.drive.id), k = { x: a.x + Math.cos(ang) * 32, y: a.y + Math.sin(ang) * 32 };
+      if (dist(k, p) <= 9) return { kind: 'drive', part: a.drive.id, axle: a, rotor: front ? front.id : null };
+    }
+  }
+  for (const layer of [0, 1]) for (const a of geo.axles) for (const r of a.rotors) if (r.layer === layer && dist(a, p) <= rotorOuter(r)) {
+    // a back rotor is only hit outside its axle's front rotor
+    if (layer === 1 && a.rotors[0] !== r && dist(a, p) <= rotorOuter(a.rotors[0])) continue;
+    return { kind: 'rotor', part: r.id, axle: a };
+  }
+  for (const a of geo.axles) if (!a.rotors.length && dist(a, p) <= 12) return { kind: 'hub', part: a.parts[0].id, axle: a };
+  return null;
+}
+function slotsFree(axle, parts) {
+  let rotors = axle.rotors.length, drive = !!axle.drive, brake = !!axle.brake;
+  for (const q of parts) {
+    if (ROTOR_TYPES.has(q.type)) rotors++; else if (q.type === 'brake') { if (brake) return false; brake = true; } else if (q.type !== 'res') { if (drive) return false; drive = true; }
+  }
+  return rotors <= 2;
+}
+/* Snap a set of parts that share one axle position: axle, then double mesh, mesh, grid (D4). */
+function snapFor(parts, p, excl) {
+  const others = { model: { parts: app.model.parts.filter(q => !excl.has(q.id)) } };
+  const an = analyze(others.model);
+  const axles = an.ok ? an.axles : [];
+  const isRes = parts[0].type === 'res';
+  const rotorsM = parts.filter(q => ROTOR_TYPES.has(q.type));
+  const single = parts.length === 1;
+  if (!isRes) {
+    let best = null, bd = Infinity;
+    for (const a of axles) {
+      const d = dist(p, a), reach = rotorsM.length ? CFG.SNAP_AXLE : Math.max(CFG.SNAP_AXLE, a.outer || 10);
+      if (d <= reach && d < bd && slotsFree(a, parts)) { best = a; bd = d; }
+    }
+    if (best) {
+      const used = new Set(best.rotors.map(r => r.layer)), layers = {};
+      for (const q of rotorsM) { let L = q.layer; if (used.has(L)) L = 1 - L; used.add(L); layers[q.id] = L; }
+      return { x: best.x, y: best.y, layers, mode: 'axle' };
+    }
+    const gearsM = rotorsM.filter(q => q.type === 'gear');
+    if (gearsM.length) {
+      const cands = [];
+      for (const a of axles) for (const og of a.rotors) {
+        if (og.type !== 'gear') continue;
+        for (const gm of gearsM) {
+          if (!(single || og.layer === gm.layer)) continue;
+          const D = 2 * (gm.teeth + og.teeth), dd = Math.abs(dist(p, a) - D);
+          if (dd < CFG.SNAP_MESH) cands.push({ a, og, gm, D, dd });
+        }
+      }
+      cands.sort((u, v) => u.dd - v.dd);
+      if (cands.length) {
+        const c1 = cands[0], layer = c1.og.layer;
+        const c2 = cands.find(c => c.a !== c1.a && c.gm === c1.gm && c.og.layer === layer);
+        if (c2) {   // circle-circle intersection: mesh with two gears at once
+          const dx = c2.a.x - c1.a.x, dy = c2.a.y - c1.a.y, d = Math.hypot(dx, dy);
+          const aa = (c1.D * c1.D - c2.D * c2.D + d * d) / (2 * d), hh2 = c1.D * c1.D - aa * aa;
+          if (d > 0 && hh2 > 0) {
+            const hh = Math.sqrt(hh2), mx = c1.a.x + aa * dx / d, my = c1.a.y + aa * dy / d;
+            const pA = { x: mx - hh * dy / d, y: my + hh * dx / d }, pB = { x: mx + hh * dy / d, y: my - hh * dx / d };
+            const q = dist(pA, p) < dist(pB, p) ? pA : pB;
+            if (dist(q, p) < CFG.SNAP_MESH * 1.5) return { x: q.x, y: q.y, layers: single ? { [c1.gm.id]: layer } : {}, mode: 'mesh2' };
+          }
+        }
+        const ang = Math.atan2(p.y - c1.a.y, p.x - c1.a.x);
+        return { x: c1.a.x + Math.cos(ang) * c1.D, y: c1.a.y + Math.sin(ang) * c1.D, layers: single ? { [c1.gm.id]: layer } : {}, mode: 'mesh' };
+      }
+    }
+  }
+  return { x: Math.round(p.x / CFG.GRID) * CFG.GRID, y: Math.round(p.y / CFG.GRID) * CFG.GRID, layers: {}, mode: 'grid' };
+}
+/* Build the candidate model for a drag and check it. */
+function candidate(d, snap) {
+  const m = cloneModel(app.model);
+  if (d.kind === 'place') {
+    const q = makePart(d.type, round2(snap.x), round2(snap.y)); q.id = nextId(m);
+    if (snap.layers[d.proto.id] !== undefined && ROTOR_TYPES.has(q.type)) q.layer = snap.layers[d.proto.id];
+    m.parts.push(q);
+    return { model: m, ids: [q.id], an: analyze(m) };
+  }
+  for (const q of m.parts) if (d.ids.includes(q.id)) {
+    q.x = round2(snap.x); q.y = round2(snap.y);
+    if (snap.layers[q.id] !== undefined) q.layer = snap.layers[q.id];
+  }
+  return { model: m, ids: d.ids, an: analyze(m) };
+}
+function updateGhost(d, cx, cy) {
+  if (!overBench(cx, cy)) { d.ghost = null; return; }
+  const p = toBench(cx, cy);
+  const parts = d.kind === 'place' ? [d.proto] : app.model.parts.filter(q => d.ids.includes(q.id));
+  const target = { x: p.x - (d.off ? d.off.x : 0), y: p.y - (d.off ? d.off.y : 0) };
+  const snap = snapFor(parts, target, new Set(d.ids || []));
+  const key = snap.x.toFixed(2) + ',' + snap.y.toFixed(2) + JSON.stringify(snap.layers);
+  if (!d.ghost || d.ghost.key !== key) {
+    const c = candidate(d, snap);
+    d.ghost = { key, snap, cand: c, ok: c.an.ok, reason: c.an.ok ? '' : c.an.reason, parts: c.model.parts.filter(q => c.ids.includes(q.id)) };
+    toast(c.an.ok ? (snap.mode === 'mesh' || snap.mode === 'mesh2' ? 'Meshes' : snap.mode === 'axle' ? 'Joins this axle' : '') : c.an.reason, !c.an.ok);
+  }
+}
+function drawGhost(ctx) {
+  const d = app.drag, v = app.view;
+  const wob = app.wobble;
+  if (wob) {
+    const age = performance.now() - wob.t;
+    if (age > 320) app.wobble = null;
+    else { ctx.save(); ctx.translate(Math.sin(age / 320 * 3 * TAU) * 6 * (1 - age / 320), 0); ctx.globalAlpha = 0.7 * (1 - age / 400); for (const q of wob.parts) drawPartGhost(ctx, q, '#d9573f'); ctx.restore(); }
+  }
+  if (!d || !d.ghost || !(d.kind === 'place' || (d.kind === 'move' && d.started))) return;
+  ctx.save(); ctx.globalAlpha = 0.62;
+  for (const q of d.ghost.parts) drawPartGhost(ctx, q, d.ghost.ok ? null : '#d9573f');
+  ctx.restore();
+  const s = d.ghost.snap;
+  if (d.ghost.ok && (s.mode === 'mesh' || s.mode === 'mesh2' || s.mode === 'axle')) {
+    ctx.strokeStyle = '#e0b25a'; ctx.lineWidth = 1.2 / v.z;
+    for (const [ra, rb] of (d.ghost.cand.an.meshes || []).map(m => [m[0], m[1]])) {
+      if (!d.ghost.cand.ids.includes(ra.id) && !d.ghost.cand.ids.includes(rb.id)) continue;
+      for (const g of [ra, rb]) { ctx.beginPath(); ctx.arc(g.x, g.y, 2 * g.teeth, 0, TAU); ctx.stroke(); }
+    }
+    if (s.mode === 'axle') { ctx.beginPath(); ctx.arc(s.x, s.y, 8, 0, TAU); ctx.stroke(); }
+  }
+}
+function drawPartGhost(ctx, q, color) {
+  if (ROTOR_TYPES.has(q.type)) drawRotor(ctx, q, q.x, q.y, 0, q.layer === 1, { color: color || undefined });
+  else if (q.type === 'res') drawRes(ctx, color ? Object.assign({}, q, { material: 'plastic' }) : q, 0, true);
+  else { ctx.fillStyle = color || '#9aa3ab'; ctx.beginPath(); ctx.arc(q.x, q.y, q.type === 'brake' ? 8 : 12, 0, TAU); ctx.fill(); }
+}
+
+/* ---------- commits and undo ---------- */
+function pushUndo(coalesceKey) {
+  const now = performance.now();
+  if (coalesceKey && coalesceKey === app.lastEditKey && now - app.lastEditAt < 900) { app.lastEditAt = now; return; }
+  app.lastEditKey = coalesceKey || null; app.lastEditAt = now;
+  app.undo.push(JSON.stringify(app.model)); if (app.undo.length > 100) app.undo.shift();
+  app.redo.length = 0; updateButtons();
+}
+function commit(model, movedIds, coalesceKey) {
+  pushUndo(coalesceKey);
+  app.model = model; app.dirty = true; app.autosaveDirty = true;
+  applyModel(false, movedIds && movedIds.length ? phaseHints(model, movedIds) : []);
+}
+function undo() { if (!app.undo.length) return; app.redo.push(JSON.stringify(app.model)); app.model = JSON.parse(app.undo.pop()); app.lastEditKey = null; fixSelection(); applyModel(false); updateButtons(); }
+function redo() { if (!app.redo.length) return; app.undo.push(JSON.stringify(app.model)); app.model = JSON.parse(app.redo.pop()); app.lastEditKey = null; fixSelection(); applyModel(false); updateButtons(); }
+function fixSelection() { if (app.sel && !app.model.parts.find(p => p.id === app.sel)) app.sel = null; }
+function refuse(parts, reason) { app.wobble = { t: performance.now(), parts }; toast(reason, true); }
+
+function deletePart(id) {
+  const p = app.model.parts.find(q => q.id === id); if (!p) return;
+  const m = cloneModel(app.model);
+  let ids = [id];
+  if (ROTOR_TYPES.has(p.type)) {   // deleting the last rotor also removes the axle's attachments
+    const key = axleKey(p.x, p.y), same = m.parts.filter(q => q.type !== 'res' && axleKey(q.x, q.y) === key);
+    if (!same.some(q => q.id !== id && ROTOR_TYPES.has(q.type))) ids = same.map(q => q.id);
+  }
+  m.parts = m.parts.filter(q => !ids.includes(q.id));
+  for (const q of m.parts) if (q.target && ids.includes(q.target)) q.target = 'auto';
+  app.sel = null; commit(m);
+}
+function nudgeSelected(dx, dy) {
+  const p = app.model.parts.find(q => q.id === app.sel); if (!p) return;
+  const m = cloneModel(app.model), key = axleKey(p.x, p.y);
+  const ids = p.type === 'res' ? [p.id] : m.parts.filter(q => q.type !== 'res' && axleKey(q.x, q.y) === key).map(q => q.id);
+  for (const q of m.parts) if (ids.includes(q.id)) { q.x = round2(q.x + dx); q.y = round2(q.y + dy); }
+  const an = analyze(m); if (!an.ok) { refuse(m.parts.filter(q => ids.includes(q.id)), an.reason); return; }
+  commit(m, ids, 'nudge');
+}
+function swapLayer() {
+  const p = app.model.parts.find(q => q.id === app.sel); if (!p || !ROTOR_TYPES.has(p.type)) return;
+  const m = cloneModel(app.model), key = axleKey(p.x, p.y);
+  for (const q of m.parts) if (ROTOR_TYPES.has(q.type) && axleKey(q.x, q.y) === key) q.layer = 1 - q.layer;
+  const an = analyze(m); if (!an.ok) { toast(an.reason, true); return; }
+  commit(m);
+}
+function placeAtCenter(type) {
+  const proto = makePart(type, 0, 0); proto.id = '__ghost';
+  const d = { kind: 'place', type, proto, ids: [] };
+  const snap = snapFor([proto], { x: app.view.x, y: app.view.y }, new Set());
+  for (let ring = 0; ring < 12; ring++) {
+    for (let k = 0; k < Math.max(1, ring * 6); k++) {
+      const a = k / Math.max(1, ring * 6) * TAU, s = { x: snap.x + Math.cos(a) * ring * 40, y: snap.y + Math.sin(a) * ring * 40, layers: {}, mode: 'grid' };
+      s.x = Math.round(s.x / 10) * 10; s.y = Math.round(s.y / 10) * 10;
+      const c = candidate(d, s);
+      if (c.an.ok) { app.sel = c.ids[0]; commit(c.model, c.ids); return; }
+    }
+  }
+  toast('No free space near the centre of the view', true);
+}
+
+/* ---------- pointer handling ---------- */
+function effectiveTool(e) { return e.shiftKey ? (app.tool === 'build' ? 'play' : 'build') : app.tool; }
+function pointerAngle(a, p) { return Math.atan2(p.y - a.y, p.x - a.x); }
+bench.addEventListener('pointerdown', e => {
+  resumeAudio();
+  if (e.button === 1 || e.button === 2) { app.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: app.view.x, vy: app.view.y }; bench.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+  if (e.button !== 0) return;
+  bench.focus({ preventScroll: true });
+  const p = toBench(e.clientX, e.clientY), hit = hitTest(p), tool = effectiveTool(e);
+  bench.setPointerCapture(e.pointerId);
+  if (tool === 'play' && hit) {
+    if (hit.kind === 'bob') { engineSend({ type: 'nudge', part: hit.part }); app.sel = hit.part; renderInspector(); return; }
+    if (hit.kind === 'res') { engineSend({ type: 'strike', part: hit.part, level: 0.8 }); return; }
+    if (hit.kind === 'wind') { app.drag = { kind: 'wind', part: hit.part, axle: hit.axle, last: pointerAngle(hit.axle, p) }; return; }
+    const rid = hit.kind === 'rotor' ? hit.part : hit.rotor;
+    if (rid || hit.kind === 'drive' || hit.kind === 'hub') {
+      const a = hit.axle, target = rid || (a.rotors[0] && a.rotors[0].id);
+      if (target) {
+        const ang = pointerAngle(a, p);
+        app.drag = { kind: 'grab', part: target, axle: a, raw: ang, unwrapped: ang, samples: [[performance.now(), ang]] };
+        engineSend({ type: 'grab', part: target, angle: ang });
+        return;
+      }
+    }
+  }
+  if (tool === 'build' && hit) {
+    app.sel = hit.part; renderInspector();
+    const part = app.model.parts.find(q => q.id === hit.part);
+    let ids;
+    if (part.type === 'res' || e.altKey) ids = [part.id];
+    else { const key = axleKey(part.x, part.y); ids = app.model.parts.filter(q => q.type !== 'res' && axleKey(q.x, q.y) === key).map(q => q.id); }
+    app.drag = { kind: 'move', ids, sx: e.clientX, sy: e.clientY, off: { x: p.x - part.x, y: p.y - part.y }, started: false, ghost: null };
+    return;
+  }
+  if (tool === 'build' && !hit) { app.sel = null; renderInspector(); }
+  app.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: app.view.x, vy: app.view.y };
+});
+bench.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('pointermove', e => {
+  const d = app.drag;
+  if (!d) {
+    if (e.target === bench) {
+      const h = hitTest(toBench(e.clientX, e.clientY)); app.hover = h;
+      const tool = effectiveTool(e);
+      bench.style.cursor = !h ? 'default' : tool === 'play' ? (h.kind === 'bob' || h.kind === 'res' ? 'pointer' : 'grab') : 'move';
+    }
+    return;
+  }
+  if (d.kind === 'pan') { app.view.x = d.vx - (e.clientX - d.sx) / app.view.z; app.view.y = d.vy - (e.clientY - d.sy) / app.view.z; return; }
+  if (d.kind === 'place') { updateGhost(d, e.clientX, e.clientY); return; }
+  if (d.kind === 'move') {
+    if (!d.started && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) return;
+    d.started = true; updateGhost(d, e.clientX, e.clientY); return;
+  }
+  const p = toBench(e.clientX, e.clientY);
+  if (d.kind === 'grab') {
+    const ang = pointerAngle(d.axle, p); let da = ang - d.raw; da -= TAU * Math.round(da / TAU);
+    d.raw = ang; d.unwrapped += da;
+    const now = performance.now(); d.samples.push([now, d.unwrapped]); while (d.samples.length > 2 && now - d.samples[0][0] > 80) d.samples.shift();
+    engineSend({ type: 'grabMove', angle: d.unwrapped });
+  }
+  if (d.kind === 'wind') {
+    const ang = pointerAngle(d.axle, p); let da = ang - d.last; da -= TAU * Math.round(da / TAU); d.last = ang;
+    engineSend({ type: 'wind', part: d.part, delta: da });
+  }
+});
+window.addEventListener('pointerup', e => {
+  const d = app.drag; if (!d) return; app.drag = null;
+  if (d.kind === 'grab') {
+    const now = performance.now(); let vel = 0;
+    if (d.samples.length >= 2) { const a = d.samples[0], b = d.samples[d.samples.length - 1]; if (now - b[0] < 60 && b[0] - a[0] > 5) vel = (b[1] - a[1]) / ((b[0] - a[0]) / 1000); }
+    engineSend({ type: 'grabEnd', vel });
+  } else if (d.kind === 'place' || (d.kind === 'move' && d.started)) {
+    if (!d.ghost) { toast(''); return; }
+    if (!d.ghost.ok) { refuse(d.ghost.parts, d.ghost.reason); return; }
+    if (d.kind === 'place') app.sel = d.ghost.cand.ids[0];
+    commit(d.ghost.cand.model, d.ghost.cand.ids); toast('');
+  }
+});
+bench.addEventListener('wheel', e => {
+  e.preventDefault();
+  const before = toBench(e.clientX, e.clientY);
+  app.view.z = clamp(app.view.z * Math.exp(-e.deltaY * 0.0015), 0.25, 3);
+  const after = toBench(e.clientX, e.clientY);
+  app.view.x += before.x - after.x; app.view.y += before.y - after.y;
+}, { passive: false });
+bench.addEventListener('dragover', e => { e.preventDefault(); });
+bench.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) f.text().then(t => loadMachineText(t, true)); });
+
+function fitView() {
+  const ps = app.model.parts; if (!ps.length) { app.view = { x: 0, y: 0, z: 1 }; return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of ps) {
+    let r = ROTOR_TYPES.has(p.type) ? rotorOuter(p) : p.type === 'res' ? resRadius(p) : 30;
+    let yb = p.y + r;
+    if (p.type === 'escape') yb = Math.max(yb, pendGeom(p).py + pendGeom(p).L + 30);
+    x0 = Math.min(x0, p.x - r); x1 = Math.max(x1, p.x + r); y0 = Math.min(y0, p.y - r - 20); y1 = Math.max(y1, yb + 20);
+  }
+  const rc = bench.getBoundingClientRect();
+  const z = clamp(Math.min(rc.width / (x1 - x0 + 80), rc.height / (y1 - y0 + 80)), 0.3, 2.2);
+  app.view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z };
+}
+
+/* =====================================================================
+   UI: tray, presets, inspector
+   ===================================================================== */
+const TRAY = ['gear', 'motor', 'spring', 'escape', 'ratchet', 'cam', 'res', 'brake'];
+const TRAY_ICONS = {
+  gear: '<circle cx="17" cy="17" r="10" fill="#b8862f"/><g stroke="#b8862f" stroke-width="3.2">' + Array.from({ length: 8 }, (_, i) => { const a = i * Math.PI / 4; return '<line x1="' + (17 + Math.cos(a) * 9) + '" y1="' + (17 + Math.sin(a) * 9) + '" x2="' + (17 + Math.cos(a) * 14) + '" y2="' + (17 + Math.sin(a) * 14) + '"/>'; }).join('') + '</g><circle cx="17" cy="17" r="3" fill="#1d1a16"/>',
+  motor: '<rect x="7" y="9" width="20" height="16" rx="3" fill="#5d5a55" stroke="#9aa3ab"/><circle cx="17" cy="17" r="4" fill="#e0b25a"/><line x1="17" y1="17" x2="30" y2="8" stroke="#9aa3ab" stroke-width="2.5"/>',
+  spring: '<circle cx="17" cy="17" r="13" fill="#3a332a" stroke="#e0b25a" stroke-width="1.5"/><path d="M17 17 m0 -2 a2 2 0 1 1 -2 2 a4 4 0 1 1 4 4 a6 6 0 1 1 -6 -6 a8 8 0 1 1 8 8 a10 10 0 0 1 -10 -10" fill="none" stroke="#c9d0d6" stroke-width="1.2"/>',
+  escape: '<line x1="17" y1="3" x2="23" y2="31" stroke="#b5a68a" stroke-width="1.5"/><circle cx="23" cy="29" r="4" fill="#e0b25a"/><circle cx="15" cy="15" r="9" fill="#9aa3ab"/><path d="M9 9 l3 -4 M22 9 l4 -2 M24 18 l4 2 M8 20 l-4 2" stroke="#9aa3ab" stroke-width="2.5"/>',
+  ratchet: '<path d="M17 4 L21 9 L27 9 L28 15 L32 19 L27 23 L26 29 L20 28 L17 32 L13 27 L7 27 L7 21 L3 17 L7 13 L8 7 L14 8 Z" fill="#9aa3ab"/><line x1="4" y1="3" x2="15" y2="7" stroke="#e0b25a" stroke-width="2.5"/>',
+  cam: '<path d="M17 6 C27 6 30 14 29 19 C27 27 22 30 17 30 C10 30 5 25 5 18 C5 11 10 6 17 6 Z" fill="#6a665f"/><circle cx="15" cy="19" r="2.5" fill="#1d1a16"/><rect x="15" y="1" width="3" height="6" fill="#9aa3ab"/>',
+  res: '<path d="M6 26 Q8 12 13 7 Q17 3 21 7 Q26 12 28 26 Z" fill="#b8862f" stroke="#6a4a18"/><circle cx="17" cy="28" r="2.5" fill="#6a4a18"/>',
+  brake: '<circle cx="17" cy="17" r="10" fill="none" stroke="#5d5a55" stroke-width="3"/><path d="M5 8 A14 14 0 0 1 12 3 L14 7 A10 10 0 0 0 9 11 Z" fill="#8a5a33"/><line x1="8" y1="5" x2="2" y2="1" stroke="#d9573f" stroke-width="2"/>',
+};
+function buildTray() {
+  const grid = $('trayGrid');
+  for (const t of TRAY) {
+    const b = document.createElement('button'); b.className = 'tray-item'; b.title = PART_LABEL[t] + ': drag onto the bench, or press Enter to place';
+    b.innerHTML = '<svg viewBox="0 0 34 34" aria-hidden="true">' + TRAY_ICONS[t] + '</svg><span>' + (t === 'res' ? 'Bell/plate' : t === 'motor' ? 'Motor' : PART_LABEL[t]) + '</span>';
+    b.setAttribute('aria-label', 'Place ' + PART_LABEL[t]);
+    b.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return; resumeAudio();
+      if (app.tool === 'play') setTool('build');
+      const proto = makePart(t, 0, 0); proto.id = '__ghost';
+      app.drag = { kind: 'place', type: t, proto, ids: [], ghost: null };
+      e.preventDefault();
+    });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); placeAtCenter(t); } });
+    grid.appendChild(b);
+  }
+  const pl = $('presetList');
+  PRESETS.forEach(pr => {
+    const b = document.createElement('button'); b.innerHTML = pr.name + '<small>' + pr.desc + '</small>';
+    b.addEventListener('click', () => { if (app.dirty && !confirm('Discard unsaved changes and load "' + pr.name + '"?')) return; loadMachineText(pr.json, false); app.dirty = false; });
+    pl.appendChild(b);
+  });
+  try {
+    if (localStorage.getItem('mechanism-synth:autosave')) {
+      const b = document.createElement('button'); b.innerHTML = 'Restore autosave<small>The bench as you last left it</small>';
+      b.addEventListener('click', () => { const t = localStorage.getItem('mechanism-synth:autosave'); if (t) loadMachineText(t, true); });
+      pl.appendChild(b);
+    }
+  } catch (e) { /* storage may be unavailable */ }
+  $('helpText').innerHTML = '<b>Build</b> <kbd>B</kbd>: drag parts from the tray; drop a gear on a gear\'s centre for a compound; drag a part to move its axle (<kbd>Alt</kbd> to detach); drag empty bench to pan, wheel to zoom.<br><b>Play</b> <kbd>P</kbd>: drag a gear to grab it, flick to spin; drag around a mainspring hub to wind; click a pendulum to nudge; click a bell to strike.<br><kbd>Shift</kbd> swaps tool while held. <kbd>Space</kbd> run/pause, <kbd>Del</kbd> delete, <kbd>L</kbd> swap layer, <kbd>[</kbd> <kbd>]</kbd> select, arrows nudge, <kbd>R</kbd> record.';
+}
+
+const SEL = (vals, labels) => vals.map((v, i) => [v, labels ? labels[i] : v]);
+const FIELDS = {
+  gear: [['teeth', 'Teeth', 'int', 8, 72, 1], ['pins', 'Pins', 'int', 0, 8, 1], ['material', 'Material', 'sel', SEL(MAT_NAMES)], ['target', 'Pin target', 'target'], ['radius', 'Radius', 'ro']],
+  motor: [['style', 'Style', 'sel', SEL(['motor', 'crank'], ['Motor', 'Crank'])], ['mode', 'Mode', 'sel', SEL(['speed', 'torque', 'off'], ['Constant speed', 'Constant torque', 'Off (freewheel)'])],
+    ['rpm', 'Speed rpm', 'num', 0, 600, 1], ['torque', 'Torque mN·m', 'num', 0, 10, 0.01], ['cap', 'Max mN·m', 'num', 0.01, 10, 0.01], ['dir', 'Direction', 'sel', SEL([1, -1], ['Clockwise', 'Anticlockwise'])],
+    ['hum', 'Hum', 'bool'], ['humLevel', 'Hum dB', 'num', -48, 0, 1]],
+  spring: [['turns', 'Capacity turns', 'num', 2, 12, 0.1], ['strength', 'Full mN·m', 'num', 0.1, 20, 0.1], ['dir', 'Direction', 'sel', SEL([1, -1], ['Clockwise', 'Anticlockwise'])], ['wind', 'Wind', 'windbar']],
+  escape: [['teeth', 'Wheel teeth', 'int', 10, 40, 1], ['beat', 'Beats/s', 'num', 0.5, 8, 0.1], ['q', 'Pendulum Q', 'num', 5, 200, 1], ['iso', 'Isochronism', 'num', 0, 1, 0.01],
+    ['contrast', 'Tick/tock', 'num', 0, 1, 0.01], ['material', 'Material', 'sel', SEL(MAT_NAMES)]],
+  ratchet: [['teeth', 'Teeth', 'int', 8, 48, 1], ['dir', 'Free way', 'sel', SEL(['auto', 'cw', 'ccw'], ['Auto', 'Clockwise', 'Anticlockwise'])], ['material', 'Material', 'sel', SEL(MAT_NAMES)]],
+  cam: [['lobes', 'Lobes', 'int', 1, 8, 1], ['lift', 'Lift px', 'num', 5, 30, 1], ['spring', 'Spring N', 'num', 0, 0.5, 0.005], ['side', 'Hammer', 'sel', SEL([1, -1], ['Right', 'Left'])],
+    ['dir', 'Turns', 'sel', SEL(['auto', 'cw', 'ccw'], ['Auto', 'Clockwise', 'Anticlockwise'])], ['material', 'Material', 'sel', SEL(MAT_NAMES)], ['target', 'Strikes', 'target']],
+  res: [['shape', 'Shape', 'sel', SEL(['bell', 'plate', 'box'], ['Bell', 'Plate', 'Box'])], ['pitch', 'Pitch Hz', 'num', 80, 4000, 1], ['decay', 'Decay ×', 'num', 0.25, 4, 0.05], ['material', 'Material', 'sel', SEL(MAT_NAMES)]],
+  brake: [['amount', 'Amount', 'num', 0, 1, 0.01], ['max', 'Max mN·m', 'num', 0.05, 10, 0.05], ['shoe', 'Shoe', 'sel', SEL(['wood', 'iron'], ['Wood', 'Iron'])]],
+};
+function editParam(id, key, value) {
+  const m = cloneModel(app.model), p = m.parts.find(q => q.id === id); if (!p) return false;
+  p[key] = value;
+  const an = analyze(m);
+  if (!an.ok) { toast(an.reason, true); return false; }
+  commit(m, [], key + ':' + id); toast('');
+  return true;
+}
+function el(tag, attrs, html) { const e = document.createElement(tag); if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; return e; }
+function fieldRow(label, forId) { const row = el('div', { class: 'field' }); row.appendChild(el('label', forId ? { for: forId } : null, label)); return row; }
+function numField(host, label, value, min, max, step, onCommit) {
+  const id = 'f' + Math.random().toString(36).slice(2, 8);
+  const row = fieldRow(label, id);
+  const rng = el('input', { type: 'range', min, max, step, 'aria-label': label }); rng.value = value;
+  const num = el('input', { type: 'number', id, min, max, step }); num.value = value;
+  const apply = (v, src) => {
+    v = clamp(+v, min, max); if (step >= 1) v = Math.round(v); if (!isFinite(v)) return;
+    if (+num.value !== v && src !== num) num.value = v;
+    if (src !== rng) rng.value = v;
+    if (!onCommit(v)) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+  };
+  rng.addEventListener('input', () => { num.value = rng.value; apply(rng.value, rng); });
+  num.addEventListener('change', () => { if (+num.value < min || +num.value > max) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 400); } apply(num.value, num); });
+  row.appendChild(rng); row.appendChild(num); host.appendChild(row); return row;
+}
+function selField(host, label, value, options, onCommit) {
+  const id = 'f' + Math.random().toString(36).slice(2, 8);
+  const row = fieldRow(label, id), s = el('select', { id });
+  for (const [v, l] of options) { const o = el('option', { value: String(v) }, l); if (String(v) === String(value)) o.selected = true; s.appendChild(o); }
+  s.addEventListener('change', () => { const opt = options.find(o => String(o[0]) === s.value); if (!onCommit(opt ? opt[0] : s.value)) { row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 400); renderInspector(); } });
+  row.appendChild(s); host.appendChild(row); return row;
+}
+function roField(host, label, text, cls) { const row = fieldRow(label); const d = el('div', { class: 'ro ' + (cls || '') }, text); row.appendChild(d); host.appendChild(row); return d; }
+let liveReadouts = [];
+function renderInspector() {
+  const host = $('inspector'); host.innerHTML = ''; liveReadouts = [];
+  const p = app.sel && app.model.parts.find(q => q.id === app.sel);
+  if (!p) { renderMachineInspector(host); return; }
+  const head = el('div', { class: 'ins-head' }); head.appendChild(el('h3', null, PART_LABEL[p.type])); head.appendChild(el('span', { class: 'pid' }, p.id)); host.appendChild(head);
+  if (p.type !== 'res') {
+    const key = axleKey(p.x, p.y), same = app.model.parts.filter(q => q.type !== 'res' && axleKey(q.x, q.y) === key);
+    if (same.length > 1) {
+      const chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Parts on this axle' });
+      for (const q of same) { const b = el('button', { class: q.id === p.id ? 'on' : '' }, shortName(q) + (ROTOR_TYPES.has(q.type) ? (q.layer ? ' (back)' : ' (front)') : '')); b.addEventListener('click', () => { app.sel = q.id; renderInspector(); }); chips.appendChild(b); }
+      host.appendChild(chips);
+    }
+  }
+  for (const f of FIELDS[p.type]) {
+    const [key, label, kind] = f;
+    if (kind === 'int' || kind === 'num') numField(host, label, p[key], f[3], f[4], f[5], v => editParam(p.id, key, v));
+    else if (kind === 'sel') selField(host, label, p[key], f[3], v => editParam(p.id, key, v));
+    else if (kind === 'bool') selField(host, label, p[key] ? 1 : 0, [[1, 'On'], [0, 'Off']], v => editParam(p.id, key, !!+v));
+    else if (kind === 'target') {
+      const res = app.model.parts.filter(q => q.type === 'res');
+      const auto = app.comp && app.comp.geo.targets.get(p.id);
+      const autoName = auto ? (app.model.parts.find(q => q.id === auto) || {}).shape + ' ' + auto : 'none in reach';
+      selField(host, label, p.target, [['auto', 'Auto (' + autoName + ')'], ['none', 'None']].concat(res.map(r => [r.id, r.shape + ' ' + r.pitch + ' Hz (' + r.id + ')'])), v => editParam(p.id, key, v));
+    } else if (kind === 'ro') roField(host, label, rotorRadius(p) + ' px  (' + (rotorRadius(p) * CFG.PX_M * 1000).toFixed(1) + ' mm)');
+    else if (kind === 'windbar') { const row = fieldRow(label); const bar = el('div', { class: 'bar wide' }); const fill = el('div'); bar.appendChild(fill); row.appendChild(bar); host.appendChild(row); liveReadouts.push(() => { fill.style.width = (100 * clamp(app.live.wind.has(p.id) ? app.live.wind.get(p.id) : 1, 0, 1)).toFixed(0) + '%'; }); }
+  }
+  if (ROTOR_TYPES.has(p.type)) {
+    selField(host, 'Layer', p.layer, [[0, 'Front'], [1, 'Back']], v => { app.sel = p.id; swapLayer(); return true; });
+    const geo = app.comp && app.comp.geo, ai = geo && geo.partAxle.get(p.id);
+    if (geo && ai !== undefined) roField(host, 'Ratio', (geo.k[ai] > 0 ? '+' : '') + geo.k[ai].toFixed(3) + ' × ref');
+    const rd = roField(host, 'Speed', '');
+    liveReadouts.push(() => { const w = app.live.om.get(p.id) || 0; rd.textContent = (w / TAU).toFixed(3) + ' r/s' + (p.type === 'gear' ? '  ·  ' + Math.abs(w / TAU * p.teeth).toFixed(1) + ' teeth/s' : ''); });
+  }
+  host.appendChild(el('hr', { class: 'section-sep' }));
+  numField(host, 'Volume dB', p.vol, -60, 6, 1, v => editParam(p.id, 'vol', v));
+  selField(host, 'Pan', p.pan === 'auto' ? 'auto' : 'manual', [['auto', 'Auto (by position)'], ['manual', 'Manual']], v => editParam(p.id, 'pan', v === 'auto' ? 'auto' : panAuto(p.x)));
+  if (p.pan !== 'auto') numField(host, 'Pan L–R', p.pan, -1, 1, 0.01, v => editParam(p.id, 'pan', v));
+  const acts = el('div', { class: 'ins-actions' });
+  if (p.type === 'escape') { const b = el('button', null, 'Nudge pendulum'); b.addEventListener('click', () => engineSend({ type: 'nudge', part: p.id })); acts.appendChild(b); }
+  if (p.type === 'res') { const b = el('button', null, 'Strike'); b.addEventListener('click', () => engineSend({ type: 'strike', part: p.id, level: 0.8 })); acts.appendChild(b); }
+  if (ROTOR_TYPES.has(p.type)) { const b = el('button', { title: 'Swap front/back layers on this axle (L)' }, 'Swap layer'); b.addEventListener('click', swapLayer); acts.appendChild(b); }
+  const del = el('button', { class: 'danger-btn', title: 'Delete (Del)' }, 'Delete'); del.addEventListener('click', () => deletePart(p.id)); acts.appendChild(del);
+  host.appendChild(acts);
+}
+function renderMachineInspector(host) {
+  const head = el('div', { class: 'ins-head' }); head.appendChild(el('h3', null, 'Machine')); head.appendChild(el('span', { class: 'pid' }, app.model.parts.length + ' parts')); host.appendChild(head);
+  const set = (fn) => { const m = cloneModel(app.model); fn(m); commit(m, [], 'machine'); return true; };
+  numField(host, 'Seed', app.model.seed, 1, 99999, 1, v => set(m => { m.seed = v; }));
+  numField(host, 'Friction ×', app.model.friction, 0, 5, 0.05, v => set(m => { m.friction = v; }));
+  numField(host, 'Master vol', app.model.master.vol, 0, 1.5, 0.01, v => { app.model.master.vol = v; if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v }); app.dirty = true; return true; });
+  const comp = app.comp;
+  if (comp) {
+    roField(host, 'Trains', String(comp.geo.groups.length));
+    roField(host, 'Meshes', String(comp.geo.meshes.length));
+    roField(host, 'Sources', String(comp.eng.sources.length));
+  }
+  host.appendChild(el('p', { class: 'hint' }, 'Select a part to edit it. Every gear has the same tooth size, so any two gears mesh when their pitch circles touch. Strikers hit the nearest bell, plate or box in reach.'));
+}
+
+/* =====================================================================
+   UI: timeline, macros, meter, record
+   ===================================================================== */
+function drawTimeline() {
+  const { w: W, h: H } = fitCanvas(tlc), ctx = tctx; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#211d18'; ctx.fillRect(0, 0, W, H);
+  const comp = app.comp; if (!comp) return;
+  const rows = comp.geo.meta, LW = 128, span = 4, now = engineTime();
+  const maxRows = 12, first = clamp(app.tlScroll, 0, Math.max(0, rows.length - maxRows));
+  const vis = rows.slice(first, first + maxRows), rh = Math.max(12, Math.min(22, (H - 18) / Math.max(1, vis.length)));
+  const X = t => LW + (W - LW - 8) * (1 - (now - t) / span);
+  // rhythm grid: 1/4 s lines, stronger each second
+  for (let t = Math.ceil((now - span) * 4) / 4; t <= now; t += 0.25) {
+    const x = X(t), whole = Math.abs(t - Math.round(t)) < 1e-6;
+    ctx.fillStyle = whole ? 'rgba(236,228,214,0.13)' : 'rgba(236,228,214,0.05)'; ctx.fillRect(x, 0, 1, H - 14);
+    if (whole) { ctx.fillStyle = 'rgba(163,152,134,0.7)'; ctx.font = '10px ui-monospace, Menlo, Consolas, monospace'; ctx.fillText((t | 0) + 's', x + 2, H - 3); }
+  }
+  ctx.font = '11px system-ui, sans-serif';
+  const rowIdx = new Map(vis.map((m, i) => [m.key, i]));
+  vis.forEach((m, i) => {
+    const y = 4 + i * rh;
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.015)' : 'rgba(255,255,255,0.03)'; ctx.fillRect(0, y, W, rh);
+    ctx.fillStyle = '#a39886'; ctx.fillText(m.label.slice(0, 20), 8, y + rh * 0.7);
+    const rate = app.live.rate.get(m.key) || 0;
+    if (rate > 25) {
+      ctx.fillStyle = 'rgba(224,178,90,0.18)'; ctx.fillRect(LW, y + 2, W - LW - 8, rh - 4);
+      ctx.fillStyle = '#e0b25a'; ctx.font = '10px ui-monospace, Menlo, Consolas, monospace'; ctx.fillText(rate.toFixed(0) + ' Hz', W - 60, y + rh * 0.7); ctx.font = '11px system-ui, sans-serif';
+    }
+  });
+  for (const e of app.tl) {
+    const i = rowIdx.get(e.key); if (i === undefined) continue;
+    const rate = app.live.rate.get(e.key) || 0; if (rate > 25 && e.k !== 'tick' && e.k !== 'tock') continue;
+    const x = X(e.t); if (x < LW || x > W) continue;
+    const y = 4 + i * rh, hh = (rh - 4) * clamp(0.25 + e.l * 0.6, 0.15, 1);
+    ctx.fillStyle = e.k === 'creak' || e.k === 'clunk' ? '#d9573f' : e.k === 'rattle' ? '#9aa3ab' : e.k === 'tock' ? '#c9a45c' : '#e0b25a';
+    ctx.fillRect(x - 1, y + rh - 2 - hh, 2, hh);
+  }
+  if (rows.length > maxRows) { ctx.fillStyle = '#a39886'; ctx.fillText((first + 1) + '–' + (first + vis.length) + ' of ' + rows.length + ' (scroll)', 8, H - 3); }
+  ctx.fillStyle = 'rgba(224,178,90,0.6)'; ctx.fillRect(W - 8, 0, 1, H - 14);
+}
+tlc.addEventListener('wheel', e => { e.preventDefault(); app.tlScroll = Math.max(0, app.tlScroll + Math.sign(e.deltaY)); }, { passive: false });
+
+function makeKnob(host, o) {
+  const k = { v: o.value };
+  host.className = 'knob'; host.tabIndex = 0; host.setAttribute('role', 'slider'); host.setAttribute('aria-label', o.label);
+  host.setAttribute('aria-valuemin', o.min); host.setAttribute('aria-valuemax', o.max); host.title = o.title || o.label;
+  host.innerHTML = '<svg viewBox="0 0 52 52"><path class="bg" fill="none" stroke="#3b352b" stroke-width="5" stroke-linecap="round"/><path class="fg" fill="none" stroke="#b8862f" stroke-width="5" stroke-linecap="round"/><circle cx="26" cy="26" r="14" fill="#2f2a22" stroke="#4a4236"/><line class="ptr" x1="26" y1="26" x2="26" y2="14" stroke="#e0b25a" stroke-width="2.5" stroke-linecap="round"/></svg><span class="kv"></span><span class="kl">' + o.label + '</span>';
+  const arc = (a0, a1) => { const r = 21, p = a => [26 + r * Math.sin(a), 26 - r * Math.cos(a)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return 'M' + x0 + ' ' + y0 + ' A' + r + ' ' + r + ' 0 ' + (a1 - a0 > Math.PI ? 1 : 0) + ' 1 ' + x1 + ' ' + y1; };
+  const A0 = -0.75 * Math.PI, A1 = 0.75 * Math.PI;
+  host.querySelector('.bg').setAttribute('d', arc(A0, A1));
+  k.set = (v, emit) => {
+    v = clamp(v, o.min, o.max); k.v = v;
+    const a = A0 + (A1 - A0) * (v - o.min) / (o.max - o.min);
+    host.querySelector('.fg').setAttribute('d', v > o.min + 1e-6 ? arc(A0, Math.max(A0 + 0.01, a)) : 'M0 0');
+    const ptr = host.querySelector('.ptr'); ptr.setAttribute('x2', 26 + 12 * Math.sin(a)); ptr.setAttribute('y2', 26 - 12 * Math.cos(a));
+    host.querySelector('.kv').textContent = o.fmt(v); host.setAttribute('aria-valuenow', v.toFixed(2)); host.setAttribute('aria-valuetext', o.fmt(v));
+    if (emit) o.onInput(v);
+  };
+  let drag = null;
+  host.addEventListener('pointerdown', e => { resumeAudio(); drag = { y: e.clientY, v: k.v }; host.setPointerCapture(e.pointerId); host.focus(); });
+  host.addEventListener('pointermove', e => { if (!drag) return; const range = o.max - o.min; k.set(drag.v + (drag.y - e.clientY) / (e.shiftKey ? 1200 : 150) * range, true); });
+  host.addEventListener('pointerup', () => { drag = null; });
+  host.addEventListener('dblclick', () => k.set(o.def, true));
+  host.addEventListener('keydown', e => {
+    const st = (o.max - o.min) / (e.shiftKey ? 200 : 20);
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { k.set(k.v + st, true); e.preventDefault(); e.stopPropagation(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { k.set(k.v - st, true); e.preventDefault(); e.stopPropagation(); }
+    else if (e.key === 'Home') { k.set(o.min, true); e.preventDefault(); } else if (e.key === 'End') { k.set(o.max, true); e.preventDefault(); }
+  });
+  k.set(o.value, false);
+  return k;
+}
+const knobs = {};
+function setMacro(name, v) { app.model.macros[name] = v; engineSend({ type: 'macro', v: { [name]: v } }); app.autosaveDirty = true; }
+function buildMacros() {
+  knobs.brake = makeKnob($('knobBrake'), { label: 'Brake', min: 0, max: 1, value: 0, def: 0, fmt: v => (v * 100).toFixed(0) + '%', onInput: v => setMacro('brake', v), title: 'Brake: scales every brake on the bench' });
+  knobs.drive = makeKnob($('knobDrive'), { label: 'Drive', min: 0, max: 2, value: 1, def: 1, fmt: v => v.toFixed(2) + '×', onInput: v => setMacro('drive', v), title: 'Drive: scales motor speed and spring torque' });
+  knobs.wear = makeKnob($('knobWear'), { label: 'Wear', min: 0, max: 1, value: 0, def: 0, fmt: v => (v * 100).toFixed(0) + '%', onInput: v => setMacro('wear', v), title: 'Wear: jitter and backlash rattle' });
+}
+function syncMacros() {
+  for (const n of ['brake', 'drive', 'wear']) knobs[n].set(app.model.macros[n], false);
+  const hasBrake = app.model.parts.some(p => p.type === 'brake');
+  $('knobBrake').classList.toggle('disabled', !hasBrake);
+  $('knobBrake').title = hasBrake ? 'Brake: scales every brake on the bench' : 'Brake: add a Brake part to an axle first';
+}
+function onMasterMsg(m) {
+  if (m.type === 'meter') {
+    const M = app.meter; M.pl = Math.max(m.pl, M.pl * 0.9); M.pr = Math.max(m.pr, M.pr * 0.9); M.rl = m.rl; M.rr = m.rr;
+    if (m.pl > 0.88 || m.pr > 0.88) M.clipAt = performance.now();
+  } else if (m.type === 'chunk') {
+    app.recL.push(m.l); app.recR.push(m.r); app.recFrames = m.frames;
+    if (m.done) finishRecording();
+  }
+}
+function drawMeter() {
+  const { w: W, h: H } = fitCanvas(meterC), ctx = mctx; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#1d1a16'; ctx.fillRect(0, 0, W, H);
+  const db = v => clamp((20 * Math.log10(Math.max(v, 1e-6)) + 60) / 60, 0, 1), M = app.meter, top = 12, hh = H - top - 4;
+  [[M.pl, M.rl], [M.pr, M.rr]].forEach(([pk, rms], i) => {
+    const x = 6 + i * 16;
+    ctx.fillStyle = '#2f2a22'; ctx.fillRect(x, top, 11, hh);
+    const r = db(rms) * hh, p = db(pk) * hh;
+    ctx.fillStyle = '#8a6a2a'; ctx.fillRect(x, top + hh - r, 11, r);
+    ctx.fillStyle = pk > 0.88 ? '#d9573f' : '#e0b25a'; ctx.fillRect(x, top + hh - p, 11, 2);
+  });
+  ctx.fillStyle = performance.now() - M.clipAt < 1000 ? '#d9573f' : '#3b352b'; ctx.beginPath(); ctx.arc(W / 2, 6, 3.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#a39886'; ctx.font = '9px ui-monospace, Menlo, Consolas, monospace';
+  for (const d of [0, -12, -24, -48]) { const y = top + hh * (1 - (d + 60) / 60); ctx.fillRect(38, y, 3, 1); }
+  M.pl *= 0.97; M.pr *= 0.97;
+}
+function toggleRecord() {
+  if (!app.audio) { toast('Start the sound first to record', true); return; }
+  if (!app.recording) {
+    app.recL = []; app.recR = []; app.recFrames = 0; app.recording = true; app.recStartWall = performance.now();
+    app.audio.master.port.postMessage({ type: 'rec', on: true });
+    $('rec').classList.add('on'); $('rec').textContent = 'Stop';
+  } else {
+    app.audio.master.port.postMessage({ type: 'rec', on: false });
+    app.recording = false; $('rec').classList.remove('on'); $('rec').textContent = 'Record';
+  }
+}
+function finishRecording() {
+  const sr = app.audio.ctx.sampleRate;
+  app.lastWav = encodeWav(app.recL, app.recR, sr); app.lastWavFrames = app.recFrames; app.lastWavRate = sr;
+  $('exportBtn').disabled = false;
+  toast('Recorded ' + (app.recFrames / sr).toFixed(2) + ' s');
+}
+function exportWav() { if (app.lastWav) downloadBlob(app.lastWav, 'mechanism-synth-' + stamp() + '.wav'); }
+function updateRecTime() {
+  const t = app.recording ? (performance.now() - app.recStartWall) / 1000 : (app.lastWavFrames ? app.lastWavFrames / app.lastWavRate : 0);
+  $('recTime').textContent = Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0');
+  if (app.recording && t > 300) toggleRecord();
+}
+
+/* =====================================================================
+   UI: housing, save/load, MIDI, toolbar, keyboard
+   ===================================================================== */
+function makeIR(ctx, type) {
+  const P = { wood: { dur: 0.12, lp: 0.35, modes: [180, 310, 520], md: 0.06 }, steel: { dur: 0.25, lp: 0.8, modes: [420, 980, 1650], md: 0.15 }, glass: { dur: 0.4, lp: 0.65, modes: [1200, 2300, 3700], md: 0.25 } }[type];
+  const sr = ctx.sampleRate, n = Math.floor(P.dur * sr), buf = ctx.createBuffer(2, n, sr);
+  const lib = ENGINE_FACTORY();
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch), rng = lib.mulberry32(77 + ch); let lp = 0, e2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, env = Math.exp(-6.9 * i / n);
+      lp += P.lp * ((rng() * 2 - 1) - lp);
+      let body = 0; P.modes.forEach((f, j) => { body += Math.sin(TAU * f * t + j + ch) * Math.exp(-t / (P.md / (j + 1))); });
+      d[i] = (lp * env + 0.12 * body); e2 += d[i] * d[i];
+    }
+    const g = 1 / Math.sqrt(e2); for (let i = 0; i < n; i++) d[i] *= g;
+  }
+  return buf;
+}
+function setHousing(type) {
+  app.model.master.housing = type; $('housing').value = type;
+  const A = app.audio; if (!A) return;
+  if (type === 'open') { A.wet.gain.value = 0; A.dry.gain.value = 1; }
+  else { A.conv.buffer = makeIR(A.ctx, type); A.wet.gain.value = 0.32; A.dry.gain.value = 0.85; }
+}
+function loadMachineText(text, keepUndo) {
+  let parsed;
+  try { parsed = parseMachine(text); } catch (err) { toast('Could not load: ' + err.message, true); return false; }
+  const an = analyze(parsed.model); if (!an.ok) { toast('Could not load: ' + an.reason, true); return false; }
+  if (keepUndo) pushUndo(); else { app.undo = []; app.redo = []; }
+  app.model = parsed.model; app.sel = null; app.initState = parsed.state; app.tl = []; app.live.ang.clear(); app.live.axA.clear();
+  applyModel(true, [], stateToInit(parsed.state));
+  setHousing(app.model.master.housing); syncMacros(); fitView(); updateButtons();
+  if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v: app.model.master.vol });
+  return true;
+}
+async function saveMachine() {
+  const st = await requestState();
+  const text = serializeMachine(app.model, st);
+  downloadBlob(new Blob([text], { type: 'application/json' }), 'machine-' + stamp() + '.json');
+  app.dirty = false; toast('Saved');
+}
+async function setupMidi() {
+  const M = app.midi;
+  if (!navigator.requestMIDIAccess) { toast('Web MIDI is not available in this browser', true); return; }
+  try {
+    if (!M.access) {
+      M.access = await navigator.requestMIDIAccess();
+      const bind = () => { for (const inp of M.access.inputs.values()) inp.onmidimessage = onMidi; };
+      bind(); M.access.onstatechange = bind;
+    }
+    M.learn = true; $('midiBtn').classList.add('on'); toast('MIDI learn: move a knob or fader on your controller');
+  } catch (err) { toast('MIDI access was refused', true); }
+}
+function onMidi(ev) {
+  const [st, cc, val] = ev.data; if ((st & 0xf0) !== 0xb0) return;
+  const M = app.midi;
+  if (M.learn) { M.cc = cc; M.learn = false; $('midiBtn').classList.remove('on'); $('midiBtn').textContent = 'MIDI CC' + cc; toast('Brake mapped to CC ' + cc); }
+  if (cc === M.cc) { const v = val / 127; setMacro('brake', v); knobs.brake.set(v, false); }
+}
+function setTool(t) { app.tool = t; $('toolBuild').classList.toggle('on', t === 'build'); $('toolPlay').classList.toggle('on', t === 'play'); $('toolBuild').setAttribute('aria-pressed', t === 'build'); $('toolPlay').setAttribute('aria-pressed', t === 'play'); }
+function toggleRun() { app.running = !app.running; engineSend({ type: 'run', on: app.running }); $('runBtn').textContent = app.running ? 'Pause' : 'Run'; $('runBtn').classList.toggle('on', !app.running); }
+function updateButtons() { $('undoBtn').disabled = !app.undo.length; $('redoBtn').disabled = !app.redo.length; }
+function toast(msg, bad) {
+  const t = $('toast'); t.textContent = msg || defaultHint(); t.className = bad ? 'bad' : '';
+  clearTimeout(app.toastTimer); if (msg) app.toastTimer = setTimeout(() => toast(''), bad ? 3500 : 2000);
+}
+function defaultHint() { return app.tool === 'play' ? 'Play: drag a gear to grab, flick to spin, drag around a spring hub to wind' : 'Build: drag parts from the tray. Drag empty bench to pan, wheel to zoom'; }
+function resumeAudio() { if (app.audio && app.audio.ctx.state === 'suspended') app.audio.ctx.resume(); }
+
+function cycleSelection(d) {
+  const ps = app.model.parts; if (!ps.length) return;
+  let i = ps.findIndex(p => p.id === app.sel); i = (i + d + ps.length) % ps.length; if (i < 0) i = 0;
+  app.sel = ps[i].id; renderInspector();
+}
+window.addEventListener('keydown', e => {
+  const t = e.target, tag = (t.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'select' || tag === 'textarea' || t.isContentEditable) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+  if (mod) return;
+  if (e.key === 'Escape') { if (app.drag && (app.drag.kind === 'place' || app.drag.kind === 'move')) { app.drag = null; toast(''); } else { app.sel = null; renderInspector(); } return; }
+  if (tag === 'button' && (e.key === ' ' || e.key === 'Enter')) return;
+  if (t.getAttribute && t.getAttribute('role') === 'slider' && e.key.startsWith('Arrow')) return;
+  switch (e.key) {
+    case ' ': e.preventDefault(); toggleRun(); break;
+    case 'b': case 'B': setTool('build'); toast(''); break;
+    case 'p': case 'P': setTool('play'); toast(''); break;
+    case 'r': case 'R': toggleRecord(); break;
+    case 'l': case 'L': swapLayer(); break;
+    case 'Delete': case 'Backspace': if (app.sel) { e.preventDefault(); deletePart(app.sel); } break;
+    case '[': cycleSelection(-1); break;
+    case ']': cycleSelection(1); break;
+    case 'ArrowLeft': case 'ArrowRight': case 'ArrowUp': case 'ArrowDown':
+      if (app.sel) { e.preventDefault(); const s = 10; nudgeSelected(e.key === 'ArrowLeft' ? -s : e.key === 'ArrowRight' ? s : 0, e.key === 'ArrowUp' ? -s : e.key === 'ArrowDown' ? s : 0); }
+      break;
+  }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeAudio(); });
+
+function wireToolbar() {
+  $('toolBuild').onclick = () => { setTool('build'); toast(''); };
+  $('toolPlay').onclick = () => { setTool('play'); toast(''); };
+  $('runBtn').onclick = toggleRun;
+  $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
+  $('newBtn').onclick = () => { if (app.model.parts.length && !confirm('Clear the bench? Unsaved changes will be lost.')) return; pushUndo(); app.model = newModel(); app.sel = null; applyModel(true); syncMacros(); fitView(); app.dirty = false; };
+  $('saveBtn').onclick = saveMachine;
+  $('loadBtn').onclick = () => $('fileIn').click();
+  $('fileIn').onchange = () => { const f = $('fileIn').files[0]; if (f) f.text().then(t => loadMachineText(t, true)); $('fileIn').value = ''; };
+  $('housing').onchange = () => { setHousing($('housing').value); app.dirty = true; };
+  $('midiBtn').onclick = setupMidi;
+  $('rec').onclick = toggleRecord;
+  $('exportBtn').onclick = exportWav;
+  $('startBtn').onclick = () => { $('overlay').style.display = 'none'; startAudio(); bench.focus(); };
+  $('overlay').addEventListener('pointerdown', e => { if (e.target === $('overlay')) { $('overlay').style.display = 'none'; startAudio(); } });
+}
+
+/* =====================================================================
+   MAIN LOOP + STARTUP
+   ===================================================================== */
+let lastReadout = 0;
+function frame(now) {
+  tickLocal(now);
+  drawBench(); drawTimeline(); drawMeter(); updateRecTime();
+  if (now - lastReadout > 150) { lastReadout = now; for (const f of liveReadouts) f(); $('zoomInfo').textContent = Math.round(app.view.z * 100) + '%'; }
+  requestAnimationFrame(frame);
+}
+setInterval(() => {
+  if (!app.autosaveDirty) return; app.autosaveDirty = false;
+  requestState().then(st => { try { localStorage.setItem('mechanism-synth:autosave', serializeMachine(app.model, st)); } catch (e) { /* ignore */ } });
+}, 5000);
+
+// test hook (D28): deterministic offline rendering and pure helpers
+window.__ms = { renderOffline, compile, analyze, serializeMachine, parseMachine, PRESETS, CFG, MATERIALS, rotorInertia, app, ENGINE_FACTORY, phaseHints, makePart, newModel,
+  roundTrip(json) { const a = parseMachine(json); return serializeMachine(a.model, a.state); } };
+
+function init() {
+  buildTray(); buildMacros(); wireToolbar(); setTool('build'); updateButtons();
+  startLocalEngine();
+  loadMachineText(PRESETS[0].json, false); app.dirty = false;
+  toast('');
+  requestAnimationFrame(frame);
+}
+init();
+</script>
+</body>
+</html>
