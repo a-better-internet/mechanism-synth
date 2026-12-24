@@ -69,9 +69,14 @@ const realtime = args.includes('--realtime');
     const s = snapFor([proto], { x: 66, y: 9 }, new Set());
     const d = Math.hypot(s.x, s.y);
     const sameW = cmp.ok && cmp.k[1] === cmp.k[cmp.axles.findIndex(x => x.rotors.length === 2)];
-    const ok = a.ok && a.meshes.length === 1 && !over.ok && !tri.ok && cmp.ok && cmp.axles.length === 2 && sameW && Math.abs(d - 60) <= 0.01 && s.mode === 'mesh';
+    // teeth interleave on a freshly loaded preset (D6): tooth phases at the contact line differ by half a tooth
+    const r0 = M.renderOffline(M.PRESETS[0].json, 0.001, [], { silent: true }).final.ang;
+    const fr = x => x - Math.floor(x);
+    const ph = fr((0 - r0.p2) * 12 / (2 * Math.PI) + (Math.PI - r0.p3) * 18 / (2 * Math.PI));
+    const inter = Math.abs(ph - 0.5) < 0.02;
+    const ok = inter && a.ok && a.meshes.length === 1 && !over.ok && !tri.ok && cmp.ok && cmp.axles.length === 2 && sameW && Math.abs(d - 60) <= 0.01 && s.mode === 'mesh';
     window.__ms.app.model = M.parseMachine(M.PRESETS[0].json).model;
-    return { pass: ok, detail: `mesh ${a.meshes.length}; overlap refused: ${!over.ok} (${over.reason}); triangle refused: ${!tri.ok} (${tri.reason}); compound axles ${cmp.axles && cmp.axles.length}; snap distance ${d.toFixed(3)} (${s.mode})` };
+    return { pass: ok, detail: `teeth interleaved on load: ${inter} (phase ${ph.toFixed(3)}); mesh ${a.meshes.length}; overlap refused: ${!over.ok} (${over.reason}); triangle refused: ${!tri.ok} (${tri.reason}); compound axles ${cmp.axles && cmp.axles.length}; snap distance ${d.toFixed(3)} (${s.mode})` };
   }));
 
   await run('AC5', () => ev(() => {
@@ -230,7 +235,9 @@ const realtime = args.includes('--realtime');
       // also mid-run state: save at 3 s and reload
       const st = M.renderOffline(p.json, 3, [], { silent: true }).final;
       const mdl = M.parseMachine(p.json).model, saved = M.serializeMachine(mdl, st), again = M.roundTrip(saved);
-      ok = ok && same && saved === again; out.push(p.name + (same && saved === again ? ' ok' : ' MISMATCH'));
+      const c1 = M.renderOffline(saved, 2, [], { silent: true }), c2 = M.renderOffline(again, 2, [], { silent: true });
+      const sameRun = JSON.stringify(c1.events) === JSON.stringify(c2.events);
+      ok = ok && same && saved === again && sameRun; out.push(p.name + (same && saved === again && sameRun ? ' ok' : ' MISMATCH'));
     }
     return { pass: ok, detail: out.join('; ') };
   }));
@@ -270,11 +277,11 @@ const realtime = args.includes('--realtime');
         else acts.push({ t, type: 'setOmega', part: pick, omega: (rng() - 0.5) * 2000 });
       }
       const r = M.renderOffline(M.serializeMachine(m), 5, acts, { trace: true, traceDt: 0.05 });
-      let badAudio = 0; for (let i = 0; i < r.left.length; i += 7) if (!isFinite(r.left[i]) || !isFinite(r.right[i])) badAudio++;
+      let badAudio = 0; for (let i = 0; i < r.left.length; i++) { const a = r.left[i], b = r.right[i]; if (!(Math.abs(a) <= 1) || !(Math.abs(b) <= 1)) badAudio++; }
       for (const tr of r.trace) for (const k in tr.om) worstW = Math.max(worstW, Math.abs(tr.om[k]));
       if (badAudio || r.nanCount || r.nonFinite || !isFinite(r.preMax)) { fails++; notes.push('#' + n); }
     }
-    return { pass: fails === 0 && built >= 15 && worstW <= 400.0001, detail: `${built} machines, ${fails} with non-finite values ${notes.join(',')}; max |omega| ${worstW.toFixed(1)} rad/s` };
+    return { pass: fails === 0 && built >= 15 && worstW <= 400.0001, detail: `${built} machines, ${fails} with non-finite or > 1.0 samples ${notes.join(',')}; max |omega| ${worstW.toFixed(1)} rad/s` };
   }));
 
   if (realtime) await run('AC15', async () => {

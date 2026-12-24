@@ -90,6 +90,7 @@ footer { grid-row:3; grid-column:1/4; display:grid; grid-template-columns: minma
 .field .ro { grid-column: 2 / 4; font-family:var(--mono); font-size:12px; }
 .field.flash input, .field.flash select { border-color:var(--danger); animation: shake .3s; }
 .field .wide { grid-column: 2 / 4; }
+@media (prefers-reduced-motion: reduce) { .field.flash input, .field.flash select { animation: none; } }
 @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-3px)} 75%{transform:translateX(3px)} }
 .bar { height:8px; background:var(--bg); border:1px solid var(--line); border-radius:4px; overflow:hidden; }
 .bar > div { height:100%; background:var(--brass); }
@@ -320,7 +321,7 @@ function ENGINE_FACTORY() {
       }
       if (py < 1e-9) py = 0;
       this.env = env; this.cont = cont; this.lp = lp; this.py = py;
-      if (this.qh > 64 && this.qh === q.length) { q.length = 0; this.qh = 0; }
+      if (this.qh > 64) { q.splice(0, this.qh); this.qh = 0; }   // compact even while events stay pending
       if (this.qh >= q.length && env < 1e-7 && cont < 1e-7 && contT < 1e-7 && py === 0) {
         let en = 0; for (let j = 0; j < N; j++) en += re[j] * re[j] + im[j] * im[j];
         if (en < 1e-12) { re.fill(0); im.fill(0); this.awake = false; q.length = 0; this.qh = 0; }
@@ -1254,6 +1255,29 @@ function compile(model, extra) {
 }
 
 /* Phase hints so a newly placed or moved gear's teeth interleave with a partner that stayed put (F5). */
+/* Phase every meshed rotor from one root per train, breadth first, so a freshly loaded machine
+   has its teeth interleaved (D6). Hints are applied in order, each against an already phased partner. */
+function phaseAll(model) {
+  const an = analyze(model); if (!an.ok) return [];
+  const adj = new Map();
+  for (const [ra, rb, A, B] of an.meshes) {
+    (adj.get(ra.id) || adj.set(ra.id, []).get(ra.id)).push([rb, ra, B, A]);
+    (adj.get(rb.id) || adj.set(rb.id, []).get(rb.id)).push([ra, rb, A, B]);
+  }
+  const seen = new Set(), hints = [];
+  for (const root of adj.keys()) {
+    if (seen.has(root)) continue; seen.add(root);
+    const queue = [root];
+    while (queue.length) {
+      const id = queue.shift();
+      for (const [mv, st, mA, sA] of adj.get(id)) {
+        if (seen.has(mv.id)) continue; seen.add(mv.id); queue.push(mv.id);
+        hints.push({ part: mv.id, partner: st.id, betaA: Math.atan2(mA.y - sA.y, mA.x - sA.x), NA: st.teeth, NB: mv.teeth });
+      }
+    }
+  }
+  return hints;
+}
 function phaseHints(model, movedIds) {
   const an = analyze(model); if (!an.ok) return [];
   const moved = new Set(movedIds), hints = [], done = new Set();
@@ -1392,14 +1416,41 @@ function parseMachine(text) {
     if (!PART_DEFAULTS[p.type]) throw new Error('Unknown part type ' + p.type);
     if (!p.id || seen.has(p.id)) throw new Error('Missing or duplicate part id');
     seen.add(p.id);
-    const q = makePart(p.type, +p.x || 0, +p.y || 0);
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(String(p.id))) throw new Error('Bad part id');
+    const q = makePart(p.type, clamp(+p.x || 0, -1e5, 1e5), clamp(+p.y || 0, -1e5, 1e5));
     for (const key of PART_KEYS[p.type]) if (p[key] !== undefined) q[key] = p[key];
     q.id = String(p.id);
+    sanitizePart(q);
     m.parts.push(q);
   }
+  if (!HOUSINGS.includes(m.master.housing)) m.master.housing = 'open';
+  m.friction = clamp(+m.friction || 0, 0, 5); m.seed = clamp(Math.round(+m.seed) || 1, 1, 99999);
+  m.master.vol = clamp(+m.master.vol || 0, 0, 1.5);
+  for (const k of ['brake', 'drive', 'wear']) m.macros[k] = clamp(+m.macros[k] || 0, 0, k === 'drive' ? 2 : 1);
+  if (m.parts.length > 200) throw new Error('Too many parts (200 max)');
   let state = null;
   if (o.state) state = { ang: o.state.angles || {}, om: o.state.omegas || {}, wind: o.state.wind || {}, pend: o.state.pend || {} };
   return { model: m, state };
+}
+const HOUSINGS = ['open', 'wood', 'steel', 'glass'];
+/* Clamp every field of a loaded part to the inspector's ranges and options, so a hand-edited
+   or hostile file can neither hang the engine (teeth: 1e9) nor reach the DOM as markup. */
+function sanitizePart(q) {
+  const def = PART_DEFAULTS[q.type];
+  const fields = (typeof FIELDS !== 'undefined' && FIELDS[q.type]) || [];
+  for (const f of fields) {
+    const [key, , kind] = f; if (!(key in def)) continue;
+    if (kind === 'int' || kind === 'num') {
+      let v = +q[key]; if (!isFinite(v)) v = def[key];
+      v = clamp(v, f[3], f[4]); if (kind === 'int') v = Math.round(v); q[key] = v;
+    } else if (kind === 'sel') { if (!f[3].some(o => String(o[0]) === String(q[key]))) q[key] = def[key]; else q[key] = f[3].find(o => String(o[0]) === String(q[key]))[0]; }
+    else if (kind === 'bool') q[key] = !!q[key];
+    else if (kind === 'target') { const t = String(q[key]); q[key] = /^[A-Za-z0-9_-]{1,32}$/.test(t) ? t : 'auto'; }
+  }
+  if ('layer' in def) q.layer = q.layer ? 1 : 0;
+  if ('vol' in def) { const v = +q.vol; q.vol = isFinite(v) ? clamp(v, -60, 6) : def.vol; }
+  if ('pan' in def && q.pan !== 'auto') { const v = +q.pan; q.pan = isFinite(v) ? clamp(v, -1, 1) : 'auto'; }
+  for (const k in q) if (typeof q[k] === 'number' && !isFinite(q[k])) q[k] = def[k] !== undefined ? def[k] : 0;
 }
 function stateToInit(state) { return state ? { angles: state.ang, omegas: state.om, wind: state.wind, pend: state.pend } : null; }
 
@@ -1431,7 +1482,8 @@ function renderOffline(json, seconds, actions, opts) {
   opts = opts || {};
   const { model, state } = parseMachine(json);
   if (opts.edit) opts.edit(model);
-  const comp = compile(model, { init: stateToInit(state), macros: model.macros });
+  const hasAngles = state && state.ang && Object.keys(state.ang).length;
+  const comp = compile(model, { init: stateToInit(state), macros: model.macros, hints: hasAngles ? [] : phaseAll(model) });
   if (!comp.ok) throw new Error('Invalid machine: ' + comp.reason);
   const lib = ENGINE_FACTORY(), sr = opts.sr || CFG.SAMPLE_RATE_TEST;
   const eng = new lib.Engine(sr), master = new lib.Master(sr);
@@ -1488,13 +1540,15 @@ function engineSend(m) {
   else if (app.local) app.local.handle(m);
 }
 function applyModel(reset, hints, init) {
+  const keepInspector = app.inspectorEdit; app.inspectorEdit = false;
   const comp = compile(app.model, { hints: hints || [], init: init || null, macros: reset ? app.model.macros : null });
   if (!comp.ok) { toast(comp.reason, true); return false; }
   comp.eng.ver = ++app.ver; app.comp = comp; app.compByVer.set(comp.eng.ver, comp);
   for (const v of app.compByVer.keys()) if (v < app.ver - 4) app.compByVer.delete(v);
   engineSend({ type: 'load', c: comp.eng, reset: !!reset });
   if (reset) engineSend({ type: 'macro', v: Object.assign({}, app.model.macros) });
-  renderInspector();
+  // an edit made from the inspector keeps its controls (and keyboard focus); anything else rebuilds
+  if (!keepInspector) renderInspector();
   return true;
 }
 function startLocalEngine() {
@@ -1994,7 +2048,7 @@ function drawGhost(ctx) {
   if (wob) {
     const age = performance.now() - wob.t;
     if (age > 320) app.wobble = null;
-    else { ctx.save(); ctx.translate(Math.sin(age / 320 * 3 * TAU) * 6 * (1 - age / 320), 0); ctx.globalAlpha = 0.7 * (1 - age / 400); for (const q of wob.parts) drawPartGhost(ctx, q, '#d9573f'); ctx.restore(); }
+    else { ctx.save(); if (!reducedMotion) ctx.translate(Math.sin(age / 320 * 3 * TAU) * 6 * (1 - age / 320), 0); ctx.globalAlpha = 0.7 * (1 - age / 400); for (const q of wob.parts) drawPartGhost(ctx, q, '#d9573f'); ctx.restore(); }
   }
   if (!d || !d.ghost || !(d.kind === 'place' || (d.kind === 'move' && d.started))) return;
   ctx.save(); ctx.globalAlpha = 0.62;
@@ -2028,9 +2082,22 @@ function commit(model, movedIds, coalesceKey) {
   pushUndo(coalesceKey);
   app.model = model; app.dirty = true; app.autosaveDirty = true;
   applyModel(false, movedIds && movedIds.length ? phaseHints(model, movedIds) : []);
+  syncMacros();
 }
-function undo() { if (!app.undo.length) return; app.redo.push(JSON.stringify(app.model)); app.model = JSON.parse(app.undo.pop()); app.lastEditKey = null; fixSelection(); applyModel(false); updateButtons(); }
-function redo() { if (!app.redo.length) return; app.undo.push(JSON.stringify(app.model)); app.model = JSON.parse(app.redo.pop()); app.lastEditKey = null; fixSelection(); applyModel(false); updateButtons(); }
+function undo() { if (app.undo.length) restoreSnapshot(app.undo, app.redo); }
+function redo() { if (app.redo.length) restoreSnapshot(app.redo, app.undo); }
+/* Swap in a JSON snapshot and bring engine, knobs, housing and volume in line with it. */
+function restoreSnapshot(from, to) {
+  const prev = app.model; to.push(JSON.stringify(prev));
+  const next = JSON.parse(from.pop()); app.model = next; app.lastEditKey = null; fixSelection();
+  const before = new Map(prev.parts.map(p => [p.id, p.x + ',' + p.y]));
+  const moved = next.parts.filter(p => before.get(p.id) !== p.x + ',' + p.y).map(p => p.id);
+  applyModel(false, moved.length ? phaseHints(next, moved) : []);
+  engineSend({ type: 'macro', v: Object.assign({}, next.macros) });
+  if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v: next.master.vol });
+  setHousing(next.master.housing); syncMacros();
+  app.dirty = true; app.autosaveDirty = true; updateButtons();
+}
 function fixSelection() { if (app.sel && !app.model.parts.find(p => p.id === app.sel)) app.sel = null; }
 function refuse(parts, reason) { app.wobble = { t: performance.now(), parts }; toast(reason, true); }
 
@@ -2142,6 +2209,11 @@ window.addEventListener('pointermove', e => {
     engineSend({ type: 'wind', part: d.part, delta: da });
   }
 });
+window.addEventListener('pointercancel', () => {
+  const d = app.drag; if (!d) return; app.drag = null;
+  if (d.kind === 'grab') engineSend({ type: 'grabEnd', vel: 0 });
+  toast('');
+});
 window.addEventListener('pointerup', e => {
   const d = app.drag; if (!d) return; app.drag = null;
   if (d.kind === 'grab') {
@@ -2211,14 +2283,17 @@ function buildTray() {
   }
   const pl = $('presetList');
   PRESETS.forEach(pr => {
-    const b = document.createElement('button'); b.innerHTML = pr.name + '<small>' + pr.desc + '</small>';
+    const b = document.createElement('button'); b.textContent = pr.name; b.appendChild(el('small', null, pr.desc));
     b.addEventListener('click', () => { if (app.dirty && !confirm('Discard unsaved changes and load "' + pr.name + '"?')) return; loadMachineText(pr.json, false); app.dirty = false; });
     pl.appendChild(b);
   });
   try {
-    if (localStorage.getItem('mechanism-synth:autosave')) {
+    const last = localStorage.getItem('mechanism-synth:autosave');
+    if (last) {
+      // keep the previous session's bench apart, so this session's autosave can't overwrite it
+      localStorage.setItem('mechanism-synth:previous', last);
       const b = document.createElement('button'); b.innerHTML = 'Restore autosave<small>The bench as you last left it</small>';
-      b.addEventListener('click', () => { const t = localStorage.getItem('mechanism-synth:autosave'); if (t) loadMachineText(t, true); });
+      b.addEventListener('click', () => { const t = localStorage.getItem('mechanism-synth:previous'); if (t) loadMachineText(t, true); });
       pl.appendChild(b);
     }
   } catch (e) { /* storage may be unavailable */ }
@@ -2245,10 +2320,12 @@ function editParam(id, key, value) {
   p[key] = value;
   const an = analyze(m);
   if (!an.ok) { toast(an.reason, true); return false; }
+  // numeric drags keep the inspector; a change of kind (pan mode, shape, target) rebuilds it
+  app.inspectorEdit = typeof value === 'number' && key !== 'pan' || (key === 'pan' && typeof value === 'number' && typeof app.model.parts.find(q => q.id === id).pan === 'number');
   commit(m, [], key + ':' + id); toast('');
   return true;
 }
-function el(tag, attrs, html) { const e = document.createElement(tag); if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; return e; }
+function el(tag, attrs, text) { const e = document.createElement(tag); if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
 function fieldRow(label, forId) { const row = el('div', { class: 'field' }); row.appendChild(el('label', forId ? { for: forId } : null, label)); return row; }
 function numField(host, label, value, min, max, step, onCommit) {
   const id = 'f' + Math.random().toString(36).slice(2, 8);
@@ -2274,6 +2351,8 @@ function selField(host, label, value, options, onCommit) {
 }
 function roField(host, label, text, cls) { const row = fieldRow(label); const d = el('div', { class: 'ro ' + (cls || '') }, text); row.appendChild(d); host.appendChild(row); return d; }
 let liveReadouts = [];
+// read-only rows (radius, ratio) catch up once focus leaves the inspector
+document.getElementById('inspector').addEventListener('focusout', e => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setTimeout(renderInspector, 0); });
 function renderInspector() {
   const host = $('inspector'); host.innerHTML = ''; liveReadouts = [];
   const p = app.sel && app.model.parts.find(q => q.id === app.sel);
@@ -2320,10 +2399,10 @@ function renderInspector() {
 }
 function renderMachineInspector(host) {
   const head = el('div', { class: 'ins-head' }); head.appendChild(el('h3', null, 'Machine')); head.appendChild(el('span', { class: 'pid' }, app.model.parts.length + ' parts')); host.appendChild(head);
-  const set = (fn) => { const m = cloneModel(app.model); fn(m); commit(m, [], 'machine'); return true; };
+  const set = (fn) => { const m = cloneModel(app.model); fn(m); app.inspectorEdit = true; commit(m, [], 'machine'); return true; };
   numField(host, 'Seed', app.model.seed, 1, 99999, 1, v => set(m => { m.seed = v; }));
   numField(host, 'Friction ×', app.model.friction, 0, 5, 0.05, v => set(m => { m.friction = v; }));
-  numField(host, 'Master vol', app.model.master.vol, 0, 1.5, 0.01, v => { app.model.master.vol = v; if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v }); app.dirty = true; return true; });
+  numField(host, 'Master vol', app.model.master.vol, 0, 1.5, 0.01, v => { app.model.master.vol = v; if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v }); app.dirty = true; app.autosaveDirty = true; return true; });
   const comp = app.comp;
   if (comp) {
     roField(host, 'Trains', String(comp.geo.groups.length));
@@ -2487,6 +2566,7 @@ function makeIR(ctx, type) {
   return buf;
 }
 function setHousing(type) {
+  if (!HOUSINGS.includes(type)) type = 'open';
   app.model.master.housing = type; $('housing').value = type;
   const A = app.audio; if (!A) return;
   if (type === 'open') { A.wet.gain.value = 0; A.dry.gain.value = 1; }
@@ -2496,9 +2576,13 @@ function loadMachineText(text, keepUndo) {
   let parsed;
   try { parsed = parseMachine(text); } catch (err) { toast('Could not load: ' + err.message, true); return false; }
   const an = analyze(parsed.model); if (!an.ok) { toast('Could not load: ' + an.reason, true); return false; }
+  try { const c = compile(parsed.model, {}); if (!c.ok) { toast('Could not load: ' + c.reason, true); return false; } }
+  catch (err) { toast('Could not load: ' + err.message, true); return false; }
   if (keepUndo) pushUndo(); else { app.undo = []; app.redo = []; }
   app.model = parsed.model; app.sel = null; app.initState = parsed.state; app.tl = []; app.live.ang.clear(); app.live.axA.clear();
-  applyModel(true, [], stateToInit(parsed.state));
+  const hasAngles = parsed.state && parsed.state.ang && Object.keys(parsed.state.ang).length;
+  applyModel(true, hasAngles ? [] : phaseAll(app.model), stateToInit(parsed.state));
+  app.autosaveDirty = true;
   setHousing(app.model.master.housing); syncMacros(); fitView(); updateButtons();
   if (app.audio) app.audio.master.port.postMessage({ type: 'vol', v: app.model.master.vol });
   return true;
@@ -2573,11 +2657,11 @@ function wireToolbar() {
   $('toolPlay').onclick = () => { setTool('play'); toast(''); };
   $('runBtn').onclick = toggleRun;
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
-  $('newBtn').onclick = () => { if (app.model.parts.length && !confirm('Clear the bench? Unsaved changes will be lost.')) return; pushUndo(); app.model = newModel(); app.sel = null; applyModel(true); syncMacros(); fitView(); app.dirty = false; };
+  $('newBtn').onclick = () => { if (app.model.parts.length && !confirm('Clear the bench? Unsaved changes will be lost.')) return; pushUndo(); app.model = newModel(); app.sel = null; applyModel(true); syncMacros(); setHousing('open'); fitView(); app.dirty = false; app.autosaveDirty = true; };
   $('saveBtn').onclick = saveMachine;
   $('loadBtn').onclick = () => $('fileIn').click();
   $('fileIn').onchange = () => { const f = $('fileIn').files[0]; if (f) f.text().then(t => loadMachineText(t, true)); $('fileIn').value = ''; };
-  $('housing').onchange = () => { setHousing($('housing').value); app.dirty = true; };
+  $('housing').onchange = () => { pushUndo(); setHousing($('housing').value); app.dirty = true; app.autosaveDirty = true; };
   $('midiBtn').onclick = setupMidi;
   $('rec').onclick = toggleRecord;
   $('exportBtn').onclick = exportWav;
@@ -2601,7 +2685,7 @@ setInterval(() => {
 }, 5000);
 
 // test hook (D28): deterministic offline rendering and pure helpers
-window.__ms = { renderOffline, compile, analyze, serializeMachine, parseMachine, PRESETS, CFG, MATERIALS, rotorInertia, app, ENGINE_FACTORY, phaseHints, makePart, newModel,
+window.__ms = { renderOffline, compile, analyze, serializeMachine, parseMachine, phaseAll, PRESETS, CFG, MATERIALS, rotorInertia, app, ENGINE_FACTORY, phaseHints, makePart, newModel,
   roundTrip(json) { const a = parseMachine(json); return serializeMachine(a.model, a.state); } };
 
 function init() {

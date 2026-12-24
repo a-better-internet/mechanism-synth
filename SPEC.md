@@ -416,8 +416,15 @@ Tests use headless Chromium via Playwright on `file://` and `window.__ms` (D28) 
 
 ## 8. Known gaps
 
-- **AC18 not verified.** Every control has a tab stop and knobs are `role=slider` with
-  arrow keys, but no scripted keyboard walk-through has been run. Manual review needed.
+- **AC18 not verified, and keyboard play is incomplete.** Every control has a tab stop,
+  knobs are `role=slider` with arrow keys, and the inspector slider keeps focus (tested in
+  `tests/ui.cjs`). But grab, flick, wind, bench pan/zoom and timeline scroll are pointer-only.
+- **Shift 15° snapping (D4) not built.** Dragging snaps to meshes, axles and the grid only.
+- **"Escapement too heavy" compile warning (F1) not built.** A heavy train still runs; it just
+  loses beat accuracy without saying why.
+- **AC6 "no events after stop"** is weakly tested: it proves ticks stop at 99 s of a 150 s
+  render, not that the train never creeps.
+- **AC9(c)** compares engine onsets with travelled teeth, not detected audio onsets.
 - **AC16 voice cap is by design, not measured.** Each source owns one persistent modal bank
   (D33), so "click voices" is bounded by the source count (≤ 48 sources per machine is not
   yet enforced in the UI; it is in `analyze` only as a warning-free limit of parts).
@@ -511,5 +518,20 @@ user decisions, so they are adopted for the build.
   wherever AudioWorklet is missing, so the bench animates behind the start overlay; its
   state is handed to the worklet on start.
 - **D42 Pendulum length** = 2r + 56 px on screen (visual only; the period is set by beat).
+- **D44 Review fixes (reviewer pass 1).**
+  - Inspector edits keep their controls and focus; the inspector rebuilds only on a change
+    of kind or when focus leaves.
+  - Loaded files are validated: ids must be `[A-Za-z0-9_-]{1,32}`; every field is clamped
+    to the inspector's ranges and options; unknown housing falls back to open; at most
+    200 parts; the file is compiled before it replaces the bench. The DOM helper writes
+    text, not markup.
+  - Undo/redo restore macros, knobs, housing and master volume as well as parts, and
+    re-phase moved gears.
+  - Loading a machine without saved angles phases every mesh breadth-first, so teeth
+    interleave (D6).
+  - Brake knob enables as soon as a brake is added; `pointercancel` ends a grab; wobble and
+    field shake honour `prefers-reduced-motion`; bank event queues compact while busy.
+  - Autosave copies the previous session's bench to `mechanism-synth:previous` on startup,
+    so editing before pressing Restore can't overwrite it.
 - **D43 Tests:** `tests/acceptance.cjs` (AC1–AC17; `--realtime` adds AC15) and
   `tests/ui.cjs` (pointer-driven build/grab/undo with screenshots).

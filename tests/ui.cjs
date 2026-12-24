@@ -1,6 +1,8 @@
 // UI checks with real pointer events; writes screenshots to the folder given as argv[2].
 const { chromium } = require('playwright');
 const path = require('path');
+const checks = [];
+const check = (name, ok, detail) => { checks.push([name, !!ok, detail]); };
 (async () => {
   const out = process.argv[2] || '.';
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
@@ -27,15 +29,15 @@ const path = require('path');
   await dragFromTray(1, cx, cy);                 // motor onto its axle
   await dragFromTray(0, cx + 100, cy + 8);       // second 24T: mesh distance 96 -> snaps
   const st = await p.evaluate(() => { const a = window.__ms.app, c = a.comp; return { parts: a.model.parts.map(q => q.type + '@' + q.x + ',' + q.y), meshes: c.geo.meshes.length, groups: c.geo.groups.length }; });
-  console.log('after build', JSON.stringify(st));
+  check('mesh snap from tray', st.meshes === 1 && st.groups === 1 && Math.abs(Math.hypot(95.69, 7.66) - 96) < 0.02, JSON.stringify(st));
   // refused drop: a gear overlapping the first
   await dragFromTray(0, cx + 30, cy + 30);
   const n2 = await p.evaluate(() => window.__ms.app.model.parts.length);
-  console.log('parts after refused drop', n2, '(expect 3)');
+  check('overlapping drop refused', n2 === 3, n2 + ' parts');
   // compound: drop a gear on the second gear's centre
   await dragFromTray(0, cx + 96 + 2, cy);
   const st2 = await p.evaluate(() => window.__ms.app.model.parts.map(q => q.type + '@' + q.x + ',' + q.y + ' L' + q.layer));
-  console.log('compound', JSON.stringify(st2));
+  check('drop on centre makes compound', st2.length === 4 && st2[3].endsWith('L1') && st2[3].startsWith('gear@95.69,7.66'), JSON.stringify(st2));
   await p.waitForTimeout(800);
   await p.screenshot({ path: out + '/built.png' });
   // Play: grab the second gear and hold it
@@ -45,16 +47,37 @@ const path = require('path');
   await p.screenshot({ path: out + '/grab.png' });
   await p.mouse.up(); await p.waitForTimeout(500);
   const free = await p.evaluate(() => window.__ms.app.live.om.get('p3'));
-  console.log('omega held', held && held.toFixed(2), 'released', free && free.toFixed(2));
+  check('grab slows, release recovers', Math.abs(held) < 0.7 * Math.abs(free) && Math.abs(held) > 0.05, 'held ' + held.toFixed(2) + ' released ' + free.toFixed(2));
   // undo / redo
   await p.keyboard.press('Control+z'); await p.waitForTimeout(100);
   const nU = await p.evaluate(() => window.__ms.app.model.parts.length);
   await p.keyboard.press('Control+Shift+z'); await p.waitForTimeout(100);
   const nR = await p.evaluate(() => window.__ms.app.model.parts.length);
-  console.log('undo ->', nU, 'redo ->', nR);
+  check('undo/redo', nU === 3 && nR === 4, 'undo ' + nU + ' redo ' + nR);
   // select and inspector
   await p.keyboard.press('b'); await p.mouse.click(cx - 40, cy); await p.waitForTimeout(300);
   await p.screenshot({ path: out + '/inspector.png' });
-  console.log('console:', logs.join(' | ') || 'clean');
+  // inspector: keyboard on a slider keeps focus and changes the part (review finding 1)
+  await p.evaluate(() => { window.__ms.app.sel = 'p4'; renderInspector(); });   // the back gear of the compound
+  const rng = p.locator('#inspector input[type=range]').first(); await rng.focus();
+  const t0 = await p.evaluate(() => window.__ms.app.model.parts.find(q => q.id === 'p4').teeth);
+  for (let i = 0; i < 3; i++) { await p.keyboard.press('ArrowRight'); await p.waitForTimeout(60); }
+  const fo = await p.evaluate(() => { const q = window.__ms.app.model.parts.find(q => q.id === 'p4'); return { teeth: q.teeth, focus: document.activeElement.type, x: q.x }; });
+  check('inspector slider keeps focus', fo.focus === 'range' && fo.x === 95.69 && fo.teeth === t0 + 3, JSON.stringify(fo) + ' from ' + t0);
+  // hostile and broken files are refused without changing the bench
+  const before = await p.evaluate(() => JSON.stringify(window.__ms.app.model));
+  const bad = [
+    { format: 'mechanism-synth', version: 1, parts: [{ type: 'gear', id: '<img src=x onerror=alert(1)>', x: 0, y: 0 }] },
+    'not json',
+    { format: 'mechanism-synth', version: 1, parts: [{ type: 'gear', id: 'g1', x: 0, y: 0, teeth: 1e9 }, { type: 'res', id: 'r1', x: 300, y: 0, shape: 'x', pitch: '<b>' }], master: { housing: 'nope' } },
+  ];
+  const r = await p.evaluate(list => list.map(j => window.__ms.app && loadMachineText(typeof j === 'string' ? j : JSON.stringify(j), true)), bad);
+  const after = await p.evaluate(() => ({ m: window.__ms.app.model, imgs: document.querySelectorAll('#inspector img, #presetList img').length }));
+  const g = after.m.parts.find(q => q.id === 'g1'), rr = after.m.parts.find(q => q.id === 'r1');
+  check('bad files refused or clamped', r[0] === false && r[1] === false && r[2] === true && g.teeth === 72 && rr.shape === 'bell' && rr.pitch === 880 && after.m.master.housing === 'open' && after.imgs === 0,
+    'results ' + JSON.stringify(r) + ', teeth ' + (g && g.teeth) + ', shape ' + (rr && rr.shape) + ', pitch ' + (rr && rr.pitch));
+  check('no console errors', logs.length === 0, logs.join(' | ') || 'clean');
+  console.log(checks.map(([n, ok, d]) => (ok ? 'PASS ' : 'FAIL ') + n + ': ' + d).join('\n'));
   await b.close();
+  process.exit(checks.every(c => c[1]) ? 0 : 1);
 })();
